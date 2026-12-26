@@ -1,0 +1,319 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidTimestamp(value) {
+      return value is timestamp && value <= request.time;
+    }
+
+    function isTreeOwner(treeId) {
+      return exists(/databases/$(database)/documents/trees/$(treeId)) &&
+             get(/databases/$(database)/documents/trees/$(treeId)).data.ownerId == request.auth.uid;
+    }
+
+    function isTreeMember(treeId) {
+      return exists(/databases/$(database)/documents/trees/$(treeId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/trees/$(treeId)).data.memberUids;
+    }
+
+    function isTreeEditor(treeId) {
+      return exists(/databases/$(database)/documents/trees/$(treeId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/trees/$(treeId)).data.editorUids;
+    }
+
+    // --- VALIDATION HELPERS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             isOptionalString(data, 'englishName', 80) &&
+             isOptionalString(data, 'email', 120) &&
+             isOptionalString(data, 'phone', 30) &&
+             isOptionalString(data, 'defaultTreeId', 128) &&
+             isOptionalString(data, 'selfMemberId', 128) &&
+             isOptionalString(data, 'birthDate', 30) &&
+             isOptionalString(data, 'birthCity', 80) &&
+             data.calendarType in ['gregorian', 'hijri'] &&
+             data.notificationsEnabled is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTree(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             isOptionalString(data, 'description', 300) &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
+             (data.memberUids[0] is string) &&
+             data.editorUids is list && data.editorUids.size() >= 1 && data.editorUids.size() <= 100 &&
+             (data.editorUids[0] is string) &&
+             isOptionalString(data, 'rootMemberId', 128) &&
+             data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 100000 &&
+             data.generationCount is int && data.generationCount >= 0 && data.generationCount <= 500 &&
+             isOptionalString(data, 'lastInviteCode', 64) &&
+             (!('lastBackupAt' in data) || isValidTimestamp(data.lastBackupAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInviteJoin(treeId) {
+      let invite = get(/databases/$(database)/documents/invites/$(incoming().lastInviteCode)).data;
+      return exists(/databases/$(database)/documents/invites/$(incoming().lastInviteCode)) &&
+             invite.treeId == treeId &&
+             invite.active == true &&
+             invite.usesCount < invite.maxUses &&
+             (
+               (invite.role == 'editor' &&
+                 incoming().editorUids.hasAll(existing().editorUids) &&
+                 incoming().editorUids.size() == existing().editorUids.size() + 1 &&
+                 (request.auth.uid in incoming().editorUids)) ||
+               (invite.role == 'viewer' && incoming().editorUids == existing().editorUids)
+             );
+    }
+
+    function isValidMember(data, treeId) {
+      return data.treeId == treeId &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             isOptionalString(data, 'fullName', 160) &&
+             data.gender in ['MALE', 'FEMALE'] &&
+             data.alive is bool &&
+             data.generation is int && data.generation >= 0 && data.generation <= 200 &&
+             isOptionalString(data, 'fatherId', 128) &&
+             isOptionalString(data, 'motherId', 128) &&
+             data.spouseIds is list && data.spouseIds.size() <= 10 &&
+             (data.spouseIds.size() == 0 || data.spouseIds[0] is string) &&
+             isOptionalString(data, 'birthDate', 40) &&
+             isOptionalString(data, 'deathDate', 40) &&
+             isOptionalString(data, 'birthCity', 80) &&
+             isOptionalString(data, 'branchName', 80) &&
+             isOptionalString(data, 'phone', 30) &&
+             isOptionalString(data, 'notes', 500) &&
+             isOptionalString(data, 'linkedUserId', 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNews(data, treeId) {
+      return data.treeId == treeId &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.category in ['BIRTH', 'MARRIAGE', 'PASSING', 'EVENT', 'GENERAL'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.body is string && data.body.size() <= 1000 &&
+             isOptionalString(data, 'memberName', 80) &&
+             isOptionalString(data, 'eventDate', 40) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvite(data) {
+      return data.treeId is string && isValidId(data.treeId) &&
+             data.treeName is string && data.treeName.size() >= 1 && data.treeName.size() <= 80 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.role in ['editor', 'viewer'] &&
+             data.active is bool &&
+             data.usesCount is int && data.usesCount >= 0 && data.usesCount <= 1000 &&
+             data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 1000 &&
+             data.usesCount <= data.maxUses &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- /users/{userId} (PII strictly owner-only) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'calendarType', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'englishName', 'email', 'phone', 'defaultTreeId', 'selfMemberId', 'birthDate', 'birthCity', 'calendarType', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'englishName', 'email', 'phone', 'defaultTreeId', 'selfMemberId', 'birthDate', 'birthCity', 'calendarType', 'notificationsEnabled', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- /trees/{treeId} ---
+    match /trees/{treeId} {
+      allow get: if isSignedIn() && isValidId(treeId) && (request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+      allow create: if isSignedIn() &&
+                       isValidId(treeId) &&
+                       incoming().keys().hasAll(['ownerId', 'name', 'memberUids', 'editorUids', 'memberCount', 'generationCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'description', 'memberUids', 'editorUids', 'rootMemberId', 'memberCount', 'generationCount', 'lastInviteCode', 'lastBackupAt', 'createdAt', 'updatedAt']) &&
+                       isValidTree(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       (request.auth.uid in incoming().memberUids) &&
+                       (request.auth.uid in incoming().editorUids);
+
+      allow update: if isSignedIn() &&
+                       isValidId(treeId) &&
+                       isValidTree(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Owner updates metadata, members, editors, or backup timestamp
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           (existing().ownerId in incoming().memberUids) &&
+                           (existing().ownerId in incoming().editorUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'memberUids', 'editorUids', 'rootMemberId', 'memberCount', 'generationCount', 'lastInviteCode', 'lastBackupAt', 'updatedAt'])
+                         ) ||
+                         // Action 2: Editor updates tree counters, root, or backup timestamp
+                         (
+                           (request.auth.uid in existing().editorUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['rootMemberId', 'memberCount', 'generationCount', 'lastBackupAt', 'updatedAt'])
+                         ) ||
+                         // Action 3: Collaborator joins using a verified active invite code
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().memberUids.size() < 100 &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           (request.auth.uid in incoming().memberUids) &&
+                           ('lastInviteCode' in incoming()) &&
+                           incoming().lastInviteCode is string &&
+                           isValidId(incoming().lastInviteCode) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'editorUids', 'lastInviteCode', 'updatedAt']) &&
+                           isValidInviteJoin(treeId)
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(treeId) && existing().ownerId == request.auth.uid;
+
+      // --- /trees/{treeId}/members/{memberId} ---
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(treeId) && isValidId(memberId) && isTreeMember(treeId);
+        allow list: if isSignedIn() && isTreeMember(treeId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(treeId) &&
+                         isValidId(memberId) &&
+                         incoming().keys().hasAll(['treeId', 'createdBy', 'name', 'gender', 'alive', 'generation', 'spouseIds', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['treeId', 'createdBy', 'name', 'fullName', 'gender', 'alive', 'generation', 'fatherId', 'motherId', 'spouseIds', 'birthDate', 'deathDate', 'birthCity', 'branchName', 'phone', 'notes', 'linkedUserId', 'createdAt', 'updatedAt']) &&
+                         isValidMember(incoming(), treeId) &&
+                         incoming().createdBy == request.auth.uid &&
+                         isTreeEditor(treeId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(treeId) &&
+                         isValidId(memberId) &&
+                         isValidMember(incoming(), treeId) &&
+                         incoming().treeId == existing().treeId &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'fullName', 'gender', 'alive', 'generation', 'fatherId', 'motherId', 'spouseIds', 'birthDate', 'deathDate', 'birthCity', 'branchName', 'phone', 'notes', 'linkedUserId', 'updatedAt']) &&
+                         isTreeEditor(treeId);
+
+        allow delete: if isSignedIn() && isValidId(treeId) && isValidId(memberId) && isTreeEditor(treeId);
+      }
+
+      // --- /trees/{treeId}/news/{newsId} ---
+      match /news/{newsId} {
+        allow get: if isSignedIn() && isValidId(treeId) && isValidId(newsId) && isTreeMember(treeId);
+        allow list: if isSignedIn() && isTreeMember(treeId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(treeId) &&
+                         isValidId(newsId) &&
+                         incoming().keys().hasAll(['treeId', 'authorId', 'authorName', 'category', 'title', 'body', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['treeId', 'authorId', 'authorName', 'category', 'title', 'body', 'memberName', 'eventDate', 'createdAt', 'updatedAt']) &&
+                         isValidNews(incoming(), treeId) &&
+                         incoming().authorId == request.auth.uid &&
+                         isTreeEditor(treeId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(treeId) &&
+                         isValidId(newsId) &&
+                         isValidNews(incoming(), treeId) &&
+                         incoming().treeId == existing().treeId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'category', 'title', 'body', 'memberName', 'eventDate', 'updatedAt']) &&
+                         (existing().authorId == request.auth.uid || isTreeOwner(treeId));
+
+        allow delete: if isSignedIn() &&
+                         isValidId(treeId) &&
+                         isValidId(newsId) &&
+                         (existing().authorId == request.auth.uid || isTreeOwner(treeId));
+      }
+    }
+
+    // --- /invites/{inviteCode} ---
+    match /invites/{inviteCode} {
+      // Anyone signed in who knows the exact random invite code can read it to join
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      // Only the invite owner can list their invites
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       incoming().keys().hasAll(['treeId', 'treeName', 'ownerId', 'role', 'active', 'usesCount', 'maxUses', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['treeId', 'treeName', 'ownerId', 'role', 'active', 'usesCount', 'maxUses', 'createdAt', 'updatedAt']) &&
+                       isValidInvite(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().usesCount == 0 &&
+                       isTreeOwner(incoming().treeId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidInvite(incoming()) &&
+                       incoming().treeId == existing().treeId &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Owner updates active state, role, or maxUses
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['treeName', 'role', 'active', 'maxUses', 'updatedAt'])
+                         ) ||
+                         // Signed-in user redeems an active invite code (+1 use count)
+                         (
+                           existing().active == true &&
+                           existing().usesCount < existing().maxUses &&
+                           incoming().usesCount == existing().usesCount + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['usesCount', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(inviteCode) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

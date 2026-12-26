@@ -1,0 +1,6 @@
+{
+  "name": "شجرة",
+  "description": "تطبيق أنيق لإدارة شجرة العائلة والأنساب مع النسخ الاحتياطي السحابي ومشاركة الشجرة ودعوة أفراد الأسرة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

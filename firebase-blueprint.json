@@ -1,0 +1,129 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private profile and preferences for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "displayName": { "type": "string", "description": "Arabic display name." },
+        "englishName": { "type": "string", "description": "Optional Latin transliteration of the user's name." },
+        "email": { "type": "string", "description": "User email address (private to owner)." },
+        "phone": { "type": "string", "description": "Optional phone number (private to owner)." },
+        "defaultTreeId": { "type": "string", "description": "Last active family tree ID." },
+        "selfMemberId": { "type": "string", "description": "Linked member ID representing the user in the active tree." },
+        "birthDate": { "type": "string", "description": "Optional birth date string." },
+        "birthCity": { "type": "string", "description": "Optional birth city string." },
+        "calendarType": { "type": "string", "enum": ["gregorian", "hijri"], "description": "Preferred calendar system." },
+        "notificationsEnabled": { "type": "boolean", "description": "Whether family notifications are enabled." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "calendarType", "notificationsEnabled", "createdAt", "updatedAt"]
+    },
+    "FamilyTree": {
+      "title": "Family Tree",
+      "description": "A collaborative family tree document with bounded collaborator UID arrays and cached stats.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Creator UID (immutable)." },
+        "name": { "type": "string", "description": "Family or lineage name." },
+        "description": { "type": "string", "description": "Optional short description of the family tree." },
+        "memberUids": { "type": "array", "description": "Bounded list (<= 100) of collaborator UIDs with read access." },
+        "editorUids": { "type": "array", "description": "Bounded list (<= 100) of collaborator UIDs with write access." },
+        "rootMemberId": { "type": "string", "description": "Optional root ancestor member ID." },
+        "memberCount": { "type": "integer", "description": "Cached count of people in the tree." },
+        "generationCount": { "type": "integer", "description": "Cached count of generations in the tree." },
+        "lastInviteCode": { "type": "string", "description": "Invite code verified during collaborative join." },
+        "lastBackupAt": { "type": "string", "format": "date-time", "description": "Timestamp of last cloud backup snapshot." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["ownerId", "name", "memberUids", "editorUids", "memberCount", "generationCount", "createdAt", "updatedAt"]
+    },
+    "FamilyMember": {
+      "title": "Family Member",
+      "description": "An individual node within a family tree subcollection supporting hundreds or thousands of records.",
+      "type": "object",
+      "properties": {
+        "treeId": { "type": "string", "description": "Parent tree ID (immutable)." },
+        "createdBy": { "type": "string", "description": "UID of the collaborator who created this node (immutable)." },
+        "name": { "type": "string", "description": "Short first name shown on the tree node." },
+        "fullName": { "type": "string", "description": "Optional full lineage name." },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE"], "description": "Gender enum string." },
+        "alive": { "type": "boolean", "description": "Whether the person is currently alive." },
+        "generation": { "type": "integer", "description": "Zero-indexed generation depth." },
+        "fatherId": { "type": "string", "description": "Optional reference to father member ID." },
+        "motherId": { "type": "string", "description": "Optional reference to mother member ID." },
+        "spouseIds": { "type": "array", "description": "Bounded list (<= 10) of spouse member IDs." },
+        "birthDate": { "type": "string", "description": "Optional birth date." },
+        "deathDate": { "type": "string", "description": "Optional death date." },
+        "birthCity": { "type": "string", "description": "Optional city of birth." },
+        "branchName": { "type": "string", "description": "Optional family branch label." },
+        "phone": { "type": "string", "description": "Optional phone number." },
+        "notes": { "type": "string", "description": "Optional biography or notes." },
+        "linkedUserId": { "type": "string", "description": "Optional Firebase Auth UID linked to this member." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["treeId", "createdBy", "name", "gender", "alive", "generation", "spouseIds", "createdAt", "updatedAt"]
+    },
+    "FamilyNews": {
+      "title": "Family News Post",
+      "description": "Announcements shared across collaborators of a family tree.",
+      "type": "object",
+      "properties": {
+        "treeId": { "type": "string", "description": "Parent tree ID (immutable)." },
+        "authorId": { "type": "string", "description": "Author UID (immutable)." },
+        "authorName": { "type": "string", "description": "Author display name." },
+        "category": { "type": "string", "enum": ["BIRTH", "MARRIAGE", "PASSING", "EVENT", "GENERAL"], "description": "Announcement category." },
+        "title": { "type": "string", "description": "Headline of the news post." },
+        "body": { "type": "string", "description": "Details of the announcement." },
+        "memberName": { "type": "string", "description": "Optional name of the family member involved." },
+        "eventDate": { "type": "string", "description": "Optional date string for the event." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["treeId", "authorId", "authorName", "category", "title", "body", "createdAt", "updatedAt"]
+    },
+    "TreeInvite": {
+      "title": "Tree Invitation",
+      "description": "Shareable invitation code allowing relatives to join a collaborative family tree.",
+      "type": "object",
+      "properties": {
+        "treeId": { "type": "string", "description": "Target family tree ID (immutable)." },
+        "treeName": { "type": "string", "description": "Display name of the target tree." },
+        "ownerId": { "type": "string", "description": "Tree owner UID (immutable)." },
+        "role": { "type": "string", "enum": ["editor", "viewer"], "description": "Role granted upon redemption." },
+        "active": { "type": "boolean", "description": "Whether the invite can still be redeemed." },
+        "usesCount": { "type": "integer", "description": "Number of times redeemed." },
+        "maxUses": { "type": "integer", "description": "Maximum allowed redemptions." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["treeId", "treeName", "ownerId", "role", "active", "usesCount", "maxUses", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated user profile and app preferences."
+    },
+    "/trees/{treeId}": {
+      "schema": { "$ref": "#/entities/FamilyTree" },
+      "description": "Collaborative family trees accessible to members in memberUids."
+    },
+    "/trees/{treeId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/FamilyMember" },
+      "description": "Individual people within a family tree."
+    },
+    "/trees/{treeId}/news/{newsId}": {
+      "schema": { "$ref": "#/entities/FamilyNews" },
+      "description": "Announcements and milestones shared within a family tree."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/TreeInvite" },
+      "description": "Invite codes for joining family trees."
+    }
+  }
+}
