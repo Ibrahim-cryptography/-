@@ -55,6 +55,12 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
+      - name: Read app version
+        id: version
+        run: |
+          VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "name=${VER:-latest}" >> "$GITHUB_OUTPUT"
+
       - name: Prepare APK file
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk shajara-latest.apk
@@ -71,9 +77,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: تطبيق شجرة - آخر إصدار
+          name: تطبيق شجرة - الإصدار ${{ steps.version.outputs.name }}
           body: |
-            تحميل آخر إصدار مجاني من تطبيق شجرة للأندرويد.
+            تحميل آخر إصدار مجاني من تطبيق **شجرة** للأندرويد (الإصدار **${{ steps.version.outputs.name }}**).
             اضغط على ملف **shajara-latest.apk** بالأسفل للتنزيل والتثبيت.
 
             عند التحديث فوق نسخة سابقة، سيتم التحديث مباشرة دون فقدان بياناتك السحابية.
