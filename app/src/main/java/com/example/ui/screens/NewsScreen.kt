@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +38,9 @@ import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +59,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,6 +84,8 @@ fun NewsScreen(
     activeTree: FamilyTree?,
     newsList: List<FamilyNews>,
     currentUserId: String,
+    canPost: Boolean = true,
+    isOwner: Boolean = false,
     onAddNews: () -> Unit,
     onDeleteNews: (String) -> Unit,
 ) {
@@ -104,7 +117,7 @@ fun NewsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "أخبار العائلة",
                                 style = MaterialTheme.typography.headlineLarge,
@@ -116,7 +129,7 @@ fun NewsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (activeTree != null && newsList.isNotEmpty()) {
+                        if (activeTree != null && newsList.isNotEmpty() && canPost) {
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
@@ -133,7 +146,7 @@ fun NewsScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Filter chips matching Screenshot 4 style
+                    // Filter chips
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -178,7 +191,7 @@ fun NewsScreen(
                         }
                         NewsCategory.entries.forEach { cat ->
                             NewsChip(
-                                label = cat.arabicLabel,
+                                label = cat.shortLabel,
                                 selected = selectedCategory == cat,
                                 onClick = { selectedCategory = cat },
                             )
@@ -188,7 +201,6 @@ fun NewsScreen(
             }
 
             if (filtered.isEmpty()) {
-                // Empty state closely mirroring Screenshot 4
                 item {
                     Column(
                         modifier = Modifier
@@ -239,12 +251,12 @@ fun NewsScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "ستظهر هنا أخبار العائلة، مثل خبر وفاة أو زواج أو مولود.",
+                            text = "ستظهر هنا أخبار العائلة، مثل خبر وفاة أو زواج أو مولود أو تخرج.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
-                        if (activeTree != null) {
+                        if (activeTree != null && canPost) {
                             Spacer(Modifier.height(22.dp))
                             Button(
                                 onClick = onAddNews,
@@ -270,6 +282,14 @@ fun NewsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        } else if (activeTree != null) {
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "صلاحيتك «مشاهد» — يمكن للمالك والمشرفين نشر الأخبار.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
                 }
@@ -277,7 +297,7 @@ fun NewsScreen(
                 items(filtered, key = { it.id }) { news ->
                     NewsPostCard(
                         news = news,
-                        canDelete = news.authorId == currentUserId || activeTree?.ownerId == currentUserId,
+                        canDelete = news.authorId == currentUserId || isOwner || activeTree?.ownerId == currentUserId,
                         onDelete = { onDeleteNews(news.id) },
                         modifier = Modifier
                             .widthIn(max = 600.dp)
@@ -326,12 +346,22 @@ private fun NewsPostCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val (icon, tint) = when (news.categoryEnum) {
         NewsCategory.BIRTH -> Icons.Filled.ChildCare to MaleRingEmerald
         NewsCategory.MARRIAGE -> Icons.Filled.Favorite to FemaleRingRose
         NewsCategory.PASSING -> Icons.Filled.VolunteerActivism to Color(0xFF5A626A)
+        NewsCategory.GRADUATION -> Icons.Filled.School to AntiqueGold
         NewsCategory.EVENT -> Icons.Filled.Celebration to AntiqueGoldLight
         NewsCategory.GENERAL -> Icons.Filled.Campaign to NightNavy
+    }
+
+    val decodedBitmap = remember(news.photoBase64) {
+        if (news.photoBase64.isBlank()) null
+        else runCatching {
+            val bytes = Base64.decode(news.photoBase64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
     }
 
     Surface(
@@ -342,7 +372,7 @@ private fun NewsPostCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -359,11 +389,40 @@ private fun NewsPostCard(
                     Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = news.categoryEnum.arabicLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = tint,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = news.categoryEnum.arabicLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = tint,
+                        )
+                        if (news.audience == "contributors") {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = SandStone,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = null,
+                                        tint = NightNavy,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                    Text(
+                                        text = "المشرفون والمالك",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NightNavy,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Text(
                         text = "${news.authorName} • ${ArabicFormatting.formatRelativeTime(news.createdAt)}",
                         style = MaterialTheme.typography.bodySmall,
@@ -380,11 +439,13 @@ private fun NewsPostCard(
                     }
                 }
             }
+
             Text(
                 text = news.title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
+
             if (news.body.isNotBlank()) {
                 Text(
                     text = news.body,
@@ -392,8 +453,26 @@ private fun NewsPostCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (news.memberName.isNotBlank() || news.eventDate.isNotBlank()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+            if (decodedBitmap != null) {
+                Image(
+                    bitmap = decodedBitmap.asImageBitmap(),
+                    contentDescription = news.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(210.dp)
+                        .clip(RoundedCornerShape(16.dp)),
+                )
+            }
+
+            val hasLocation = news.locationUrl.isNotBlank()
+            if (news.memberName.isNotBlank() || news.eventDate.isNotBlank() || hasLocation) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (news.memberName.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -402,7 +481,7 @@ private fun NewsPostCard(
                             Text(
                                 text = news.memberName,
                                 style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                     }
@@ -414,8 +493,48 @@ private fun NewsPostCard(
                             Text(
                                 text = news.eventDate,
                                 style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
+                        }
+                    }
+                    if (hasLocation) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AntiqueGold.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .clickable {
+                                    val url = news.locationUrl.trim()
+                                    val safeUri = if (
+                                        url.startsWith("https://", ignoreCase = true) ||
+                                        url.startsWith("http://", ignoreCase = true) ||
+                                        url.startsWith("geo:", ignoreCase = true)
+                                    ) {
+                                        Uri.parse(url)
+                                    } else null
+                                    if (safeUri != null) {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, safeUri))
+                                        }
+                                    }
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.LocationOn,
+                                    contentDescription = "فتح الموقع",
+                                    tint = AntiqueGold,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "عرض الموقع",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = AntiqueGold,
+                                )
+                            }
                         }
                     }
                 }

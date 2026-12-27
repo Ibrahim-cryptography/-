@@ -3,6 +3,8 @@ package com.example.ui.state
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.BulkChildDraft
+import com.example.data.ChangeLogType
 import com.example.data.FamilyMember
 import com.example.data.FamilyNews
 import com.example.data.FamilyTree
@@ -10,7 +12,10 @@ import com.example.data.Gender
 import com.example.data.NewsCategory
 import com.example.data.RelationType
 import com.example.data.ShajaraRepository
+import com.example.data.TreeChangeLog
+import com.example.data.TreeCollaborator
 import com.example.data.TreeInvite
+import com.example.data.TreeRole
 import com.example.data.UserProfile
 import com.example.data.toArabicFriendlyError
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -148,6 +153,52 @@ class ShajaraViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val currentRole: StateFlow<TreeRole> = activeTree
+        .map { tree -> tree?.roleOf(currentUserId) ?: TreeRole.OWNER }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), TreeRole.OWNER)
+
+    val collaboratorsState: StateFlow<List<TreeCollaborator>> = activeTree
+        .flatMapLatest { tree ->
+            if (tree == null) flowOf(emptyList())
+            else repository.observeCollaborators(tree.id)
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val changesState: StateFlow<List<TreeChangeLog>> = activeTree
+        .flatMapLatest { tree ->
+            if (tree == null) flowOf(emptyList())
+            else repository.observeChanges(tree.id)
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val mySelfMemberId: StateFlow<String?> = combine(
+        collaboratorsState,
+        userProfile,
+        membersState,
+    ) { collabs, profile, state ->
+        val members = (state as? UiState.Success)?.data.orEmpty()
+        val byId = members.associateBy { it.id }
+        val fromCollab = collabs.firstOrNull { it.userId == currentUserId }?.linkedMemberId
+            ?.takeIf { it.isNotBlank() && it in byId }
+        val fromProfile = profile?.selfMemberId?.takeIf { it.isNotBlank() && it in byId }
+        val fromNode = members.firstOrNull { it.linkedUserId == currentUserId }?.id
+        fromCollab ?: fromProfile ?: fromNode
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
     val treeLayout: StateFlow<ComputedTreeLayout> = combine(
         membersState,
         _layoutMode,
@@ -173,15 +224,34 @@ class ShajaraViewModel(
 
     val immediateFamily: StateFlow<ImmediateFamily> = combine(
         membersState,
-        userProfile,
-    ) { state, profile ->
+        mySelfMemberId,
+    ) { state, resolvedSelfId ->
         val members = (state as? UiState.Success)?.data.orEmpty()
-        TreeLayoutEngine.findImmediateFamily(members, profile?.selfMemberId, currentUserId)
+        TreeLayoutEngine.findImmediateFamily(members, resolvedSelfId, currentUserId)
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000L),
         ImmediateFamily(null, null, null, emptyList(), emptyList(), emptyList()),
     )
+
+    private fun actorName(): String =
+        userProfile.value?.displayName?.ifBlank { initialDisplayName } ?: initialDisplayName.ifBlank { "عضو العائلة" }
+
+    fun ensureCurrentCollaboratorSynced() {
+        val tree = activeTree.value ?: return
+        val members = (membersState.value as? UiState.Success)?.data.orEmpty()
+        val selfId = mySelfMemberId.value.orEmpty()
+        val selfName = members.firstOrNull { it.id == selfId }?.name.orEmpty()
+        viewModelScope.launch {
+            repository.ensureMyCollaboratorEntry(
+                tree = tree,
+                displayName = actorName(),
+                email = userProfile.value?.email?.ifBlank { initialEmail } ?: initialEmail,
+                linkedMemberId = selfId,
+                linkedMemberName = selfName,
+            )
+        }
+    }
 
     fun selectTree(treeId: String) {
         _selectedTreeId.value = treeId
@@ -199,6 +269,10 @@ class ShajaraViewModel(
 
     fun expandAllBranches() {
         _collapsedNodeIds.value = emptySet()
+    }
+
+    fun setLayoutMode(mode: TreeLayoutMode) {
+        _layoutMode.value = mode
     }
 
     fun toggleLayoutMode() {
@@ -238,6 +312,10 @@ class ShajaraViewModel(
 
     fun deleteActiveTree(onDeleted: () -> Unit = {}) {
         val tree = activeTree.value ?: return
+        if (tree.ownerId != currentUserId) {
+            _messages.tryEmit("حذف الشجرة متاح لمالك الشجرة فقط")
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val result = repository.deleteTree(tree.id)
@@ -280,7 +358,8 @@ class ShajaraViewModel(
         notes: String,
         anchorMember: FamilyMember?,
         relation: RelationType,
-        onDone: () -> Unit = {},
+        selectedMotherId: String? = null,
+        onDone: (newMemberId: String) -> Unit = {},
     ) {
         val tree = activeTree.value ?: return
         val currentMembers = (membersState.value as? UiState.Success)?.data.orEmpty()
@@ -301,11 +380,91 @@ class ShajaraViewModel(
                 anchorMember = anchorMember,
                 relation = relation,
                 allMembers = currentMembers,
+                selectedMotherId = selectedMotherId,
             )
             _isBusy.value = false
-            result.onSuccess {
+            result.onSuccess { newId ->
                 _messages.tryEmit("تمت إضافة «$name» إلى شجرة العائلة")
+                repository.logChange(
+                    treeId = tree.id,
+                    actorName = actorName(),
+                    changeType = ChangeLogType.ADD,
+                    summary = "أضاف «$name» (${relation.arabicLabel})" + (anchorMember?.let { " لـ «${it.name}»" } ?: ""),
+                    targetMemberId = newId,
+                    targetMemberName = name,
+                )
+                onDone(newId)
+            }.onFailure { e ->
+                _messages.tryEmit(e.toArabicFriendlyError())
+            }
+        }
+    }
+
+    fun addBulkChildren(
+        anchorMember: FamilyMember,
+        motherId: String?,
+        children: List<BulkChildDraft>,
+        onDone: () -> Unit = {},
+    ) {
+        val tree = activeTree.value ?: return
+        if (!tree.roleOf(currentUserId).canEdit) {
+            _messages.tryEmit("صلاحيتك مشاهد فقط — لا يمكنك الإضافة")
+            return
+        }
+        val currentMembers = (membersState.value as? UiState.Success)?.data.orEmpty()
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.addBulkChildren(
+                treeId = tree.id,
+                anchorMember = anchorMember,
+                motherId = motherId,
+                children = children,
+                allMembers = currentMembers,
+            )
+            _isBusy.value = false
+            result.onSuccess { count ->
+                _messages.tryEmit("تمت إضافة $count أفراد إلى أبناء «${anchorMember.name}»")
+                repository.logChange(
+                    treeId = tree.id,
+                    actorName = actorName(),
+                    changeType = ChangeLogType.ADD,
+                    summary = "أضاف $count من الأبناء لـ «${anchorMember.name}»",
+                    targetMemberId = anchorMember.id,
+                    targetMemberName = anchorMember.name,
+                )
                 onDone()
+            }.onFailure { e ->
+                _messages.tryEmit(e.toArabicFriendlyError())
+            }
+        }
+    }
+
+    fun reorderMembers(orderedMemberIds: List<String>, onDone: () -> Unit = {}) {
+        val tree = activeTree.value ?: return
+        if (!tree.roleOf(currentUserId).canEdit || orderedMemberIds.isEmpty()) return
+        viewModelScope.launch {
+            val result = repository.saveMembersSortOrders(tree.id, orderedMemberIds)
+            result.onSuccess {
+                _messages.tryEmit("تم حفظ الترتيب الجديد بنجاح")
+                onDone()
+            }.onFailure { e ->
+                _messages.tryEmit(e.toArabicFriendlyError())
+            }
+        }
+    }
+
+    fun undoChange(change: TreeChangeLog) {
+        val tree = activeTree.value ?: return
+        if (!tree.roleOf(currentUserId).canEdit) {
+            _messages.tryEmit("التراجع متاح للمالك والمشرفين فقط")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.undoChange(tree.id, change)
+            _isBusy.value = false
+            result.onSuccess {
+                _messages.tryEmit("تم التراجع عن التغيير")
             }.onFailure { e ->
                 _messages.tryEmit(e.toArabicFriendlyError())
             }
@@ -324,6 +483,7 @@ class ShajaraViewModel(
         branchName: String,
         phone: String,
         notes: String,
+        updatedMotherId: String? = null,
         onDone: () -> Unit = {},
     ) {
         val tree = activeTree.value ?: return
@@ -343,9 +503,84 @@ class ShajaraViewModel(
                 phone = phone,
                 notes = notes,
             )
+            if (result.isSuccess && updatedMotherId != null) {
+                repository.updateMemberMother(tree.id, memberId, updatedMotherId)
+            }
             _isBusy.value = false
             result.onSuccess {
                 _messages.tryEmit("تم تحديث بيانات «$name»")
+                repository.logChange(
+                    treeId = tree.id,
+                    actorName = actorName(),
+                    changeType = ChangeLogType.EDIT,
+                    summary = "عدّل بيانات «$name»",
+                    targetMemberId = memberId,
+                    targetMemberName = name,
+                )
+                onDone()
+            }.onFailure { e ->
+                _messages.tryEmit(e.toArabicFriendlyError())
+            }
+        }
+    }
+
+    fun updateMemberMother(
+        memberId: String,
+        motherId: String?,
+        onDone: () -> Unit = {},
+    ) {
+        val tree = activeTree.value ?: return
+        val currentMembers = (membersState.value as? UiState.Success)?.data.orEmpty()
+        val member = currentMembers.firstOrNull { it.id == memberId }
+        val oldMotherId = member?.motherId.orEmpty()
+        val oldMotherName = currentMembers.firstOrNull { it.id == oldMotherId }?.name ?: "غير محددة"
+        val newMotherName = motherId?.let { mid -> currentMembers.firstOrNull { it.id == mid }?.name } ?: "غير محددة"
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.updateMemberMother(tree.id, memberId, motherId)
+            _isBusy.value = false
+            result.onSuccess {
+                _messages.tryEmit("تم تحديث الأمّ وترتيب الشجرة بنجاح")
+                repository.logChange(
+                    treeId = tree.id,
+                    actorName = actorName(),
+                    changeType = ChangeLogType.EDIT,
+                    summary = "حدّث أمّ «${member?.name ?: "الفرد"}»",
+                    targetMemberId = memberId,
+                    targetMemberName = member?.name.orEmpty(),
+                    diffLabel = "$oldMotherName ← $newMotherName",
+                    undoField = "motherId",
+                    undoValue = oldMotherId,
+                )
+                onDone()
+            }.onFailure { e ->
+                _messages.tryEmit(e.toArabicFriendlyError())
+            }
+        }
+    }
+
+    fun assignChildrenToMother(
+        motherId: String,
+        wifeName: String,
+        assignedChildIds: List<String>,
+        removedChildIds: List<String> = emptyList(),
+        onDone: () -> Unit = {},
+    ) {
+        val tree = activeTree.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.assignChildrenToMother(tree.id, motherId, assignedChildIds, removedChildIds)
+            _isBusy.value = false
+            result.onSuccess {
+                _messages.tryEmit("تم حفظ أبناء «$wifeName» وترتيب الشجرة بنجاح")
+                repository.logChange(
+                    treeId = tree.id,
+                    actorName = actorName(),
+                    changeType = ChangeLogType.EDIT,
+                    summary = "ربط ${assignedChildIds.size} من الأبناء بالأمّ «$wifeName»",
+                    targetMemberId = motherId,
+                    targetMemberName = wifeName,
+                )
                 onDone()
             }.onFailure { e ->
                 _messages.tryEmit(e.toArabicFriendlyError())
@@ -354,10 +589,103 @@ class ShajaraViewModel(
     }
 
     fun linkSelfMember(memberId: String) {
+        val tree = activeTree.value
+        val members = (membersState.value as? UiState.Success)?.data.orEmpty()
+        val memberName = members.firstOrNull { it.id == memberId }?.name.orEmpty()
         viewModelScope.launch {
-            val result = repository.updateUserPreferences(selfMemberId = memberId)
-            result.onSuccess {
-                _messages.tryEmit("تم ربط هذا الفرد بحسابك الشخصي")
+            val prefRes = repository.updateUserPreferences(selfMemberId = memberId)
+            if (tree != null) {
+                repository.ensureMyCollaboratorEntry(
+                    tree = tree,
+                    displayName = actorName(),
+                    email = userProfile.value?.email?.ifBlank { initialEmail } ?: initialEmail,
+                    linkedMemberId = memberId,
+                    linkedMemberName = memberName,
+                )
+                repository.linkCollaboratorToMember(
+                    treeId = tree.id,
+                    targetUserId = currentUserId,
+                    memberId = memberId,
+                    memberName = memberName,
+                    alsoUpdateMemberNode = tree.roleOf(currentUserId).canEdit,
+                )
+            }
+            prefRes.onSuccess {
+                _messages.tryEmit("تم تحديد موقعك في الشجرة: «$memberName»")
+            }.onFailure { e ->
+                _messages.tryEmit(e.toArabicFriendlyError())
+            }
+        }
+    }
+
+    fun updateCollaboratorRole(targetUserId: String, targetName: String, newRole: TreeRole) {
+        val tree = activeTree.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateCollaboratorRole(tree, targetUserId, newRole)
+            _isBusy.value = false
+            res.onSuccess {
+                _messages.tryEmit("تم تغيير صلاحية «$targetName» إلى ${newRole.arabicLabel}")
+                repository.logChange(
+                    treeId = tree.id,
+                    actorName = actorName(),
+                    changeType = ChangeLogType.ROLE,
+                    summary = "غيّر صلاحية «$targetName» إلى ${newRole.arabicLabel}",
+                )
+            }.onFailure { e ->
+                _messages.tryEmit(e.toArabicFriendlyError())
+            }
+        }
+    }
+
+    fun linkCollaboratorToMember(targetUserId: String, targetName: String, member: FamilyMember) {
+        val tree = activeTree.value ?: return
+        val canEditMembers = tree.roleOf(currentUserId).canEdit
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.linkCollaboratorToMember(
+                treeId = tree.id,
+                targetUserId = targetUserId,
+                memberId = member.id,
+                memberName = member.name,
+                alsoUpdateMemberNode = canEditMembers,
+            )
+            if (targetUserId == currentUserId) {
+                repository.updateUserPreferences(selfMemberId = member.id)
+            }
+            _isBusy.value = false
+            res.onSuccess {
+                _messages.tryEmit("تم ربط «$targetName» بموقعه في الشجرة: «${member.name}»")
+                if (canEditMembers) {
+                    repository.logChange(
+                        treeId = tree.id,
+                        actorName = actorName(),
+                        changeType = ChangeLogType.ROLE,
+                        summary = "ربط حساب «$targetName» بالفرد «${member.name}»",
+                        targetMemberId = member.id,
+                        targetMemberName = member.name,
+                    )
+                }
+            }.onFailure { e ->
+                _messages.tryEmit(e.toArabicFriendlyError())
+            }
+        }
+    }
+
+    fun removeCollaborator(targetUserId: String, targetName: String) {
+        val tree = activeTree.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.removeCollaborator(tree, targetUserId)
+            _isBusy.value = false
+            res.onSuccess {
+                _messages.tryEmit("تمت إزالة «$targetName» من الشجرة")
+                repository.logChange(
+                    treeId = tree.id,
+                    actorName = actorName(),
+                    changeType = ChangeLogType.ROLE,
+                    summary = "أزال العضو «$targetName» من الشجرة",
+                )
             }.onFailure { e ->
                 _messages.tryEmit(e.toArabicFriendlyError())
             }
@@ -367,12 +695,20 @@ class ShajaraViewModel(
     fun deleteMember(memberId: String, onDone: () -> Unit = {}) {
         val tree = activeTree.value ?: return
         val currentMembers = (membersState.value as? UiState.Success)?.data.orEmpty()
+        val deletedName = currentMembers.firstOrNull { it.id == memberId }?.name.orEmpty()
         viewModelScope.launch {
             _isBusy.value = true
             val result = repository.deleteMember(tree.id, memberId, (currentMembers.size - 1).coerceAtLeast(0))
             _isBusy.value = false
             result.onSuccess {
                 _messages.tryEmit("تم حذف الفرد من الشجرة")
+                repository.logChange(
+                    treeId = tree.id,
+                    actorName = actorName(),
+                    changeType = ChangeLogType.DELETE,
+                    summary = "حذف «$deletedName» من الشجرة",
+                    targetMemberName = deletedName,
+                )
                 onDone()
             }.onFailure { e ->
                 _messages.tryEmit(e.toArabicFriendlyError())
@@ -386,13 +722,27 @@ class ShajaraViewModel(
         body: String,
         memberName: String,
         eventDate: String,
+        audience: String = "all",
+        locationUrl: String = "",
+        photoBase64: String = "",
         onDone: () -> Unit = {},
     ) {
         val tree = activeTree.value ?: return
-        val authorName = userProfile.value?.displayName?.ifBlank { initialDisplayName } ?: initialDisplayName
+        val authorName = actorName()
         viewModelScope.launch {
             _isBusy.value = true
-            val result = repository.postNews(tree.id, authorName, category, title, body, memberName, eventDate)
+            val result = repository.postNews(
+                treeId = tree.id,
+                authorName = authorName,
+                category = category,
+                title = title,
+                body = body,
+                memberName = memberName,
+                eventDate = eventDate,
+                audience = audience,
+                locationUrl = locationUrl,
+                photoBase64 = photoBase64,
+            )
             _isBusy.value = false
             result.onSuccess {
                 _messages.tryEmit("تم نشر الخبر لجميع أفراد العائلة")
@@ -415,14 +765,27 @@ class ShajaraViewModel(
         }
     }
 
-    fun createInvite(role: String, maxUses: Long, onCreated: (String) -> Unit) {
+    fun createInvite(
+        role: String,
+        maxUses: Long,
+        targetMemberId: String = "",
+        targetMemberName: String = "",
+        onCreated: (String) -> Unit,
+    ) {
         val tree = activeTree.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val result = repository.createInvite(tree, role, maxUses)
+            val result = repository.createInvite(tree, role, maxUses, targetMemberId, targetMemberName)
             _isBusy.value = false
             result.onSuccess { code ->
                 _messages.tryEmit("تم إنشاء رمز الدعوة: $code")
+                repository.logChange(
+                    treeId = tree.id,
+                    actorName = actorName(),
+                    changeType = ChangeLogType.ROLE,
+                    summary = "أنشأ دعوة (${if (role == "editor") "مشرف" else "مشاهد"})" +
+                        if (targetMemberName.isNotBlank()) " لـ «$targetMemberName»" else "",
+                )
                 onCreated(code)
             }.onFailure { e ->
                 _messages.tryEmit(e.toArabicFriendlyError())

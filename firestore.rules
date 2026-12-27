@@ -115,20 +115,51 @@ service cloud.firestore {
              isOptionalString(data, 'phone', 30) &&
              isOptionalString(data, 'notes', 500) &&
              isOptionalString(data, 'linkedUserId', 128) &&
+             (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= -100000 && data.sortOrder <= 100000)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChangeLog(data, treeId) {
+      return data.treeId == treeId &&
+             data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             data.changeType in ['ADD', 'EDIT', 'DELETE', 'ROLE'] &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 200 &&
+             isOptionalString(data, 'targetMemberId', 128) &&
+             isOptionalString(data, 'targetMemberName', 80) &&
+             isOptionalString(data, 'diffLabel', 160) &&
+             isOptionalString(data, 'undoField', 40) &&
+             isOptionalString(data, 'undoValue', 128) &&
+             (!('undone' in data) || data.undone is bool) &&
+             isValidTimestamp(data.createdAt);
     }
 
     function isValidNews(data, treeId) {
       return data.treeId == treeId &&
              data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
-             data.category in ['BIRTH', 'MARRIAGE', 'PASSING', 'EVENT', 'GENERAL'] &&
+             data.category in ['BIRTH', 'MARRIAGE', 'PASSING', 'GRADUATION', 'EVENT', 'GENERAL'] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
              data.body is string && data.body.size() <= 1000 &&
              isOptionalString(data, 'memberName', 80) &&
              isOptionalString(data, 'eventDate', 40) &&
+             isOptionalString(data, 'audience', 20) &&
+             isOptionalString(data, 'locationUrl', 500) &&
+             isOptionalString(data, 'photoBase64', 180000) &&
              isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCollaborator(data, treeId) {
+      return data.treeId == treeId &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             isOptionalString(data, 'email', 120) &&
+             data.role in ['owner', 'editor', 'viewer'] &&
+             isOptionalString(data, 'linkedMemberId', 128) &&
+             isOptionalString(data, 'linkedMemberName', 80) &&
+             isValidTimestamp(data.joinedAt) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -141,6 +172,8 @@ service cloud.firestore {
              data.usesCount is int && data.usesCount >= 0 && data.usesCount <= 1000 &&
              data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 1000 &&
              data.usesCount <= data.maxUses &&
+             isOptionalString(data, 'targetMemberId', 128) &&
+             isOptionalString(data, 'targetMemberName', 80) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -227,7 +260,7 @@ service cloud.firestore {
                          isValidId(treeId) &&
                          isValidId(memberId) &&
                          incoming().keys().hasAll(['treeId', 'createdBy', 'name', 'gender', 'alive', 'generation', 'spouseIds', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['treeId', 'createdBy', 'name', 'fullName', 'gender', 'alive', 'generation', 'fatherId', 'motherId', 'spouseIds', 'birthDate', 'deathDate', 'birthCity', 'branchName', 'phone', 'notes', 'linkedUserId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['treeId', 'createdBy', 'name', 'fullName', 'gender', 'alive', 'generation', 'fatherId', 'motherId', 'spouseIds', 'birthDate', 'deathDate', 'birthCity', 'branchName', 'phone', 'notes', 'linkedUserId', 'sortOrder', 'createdAt', 'updatedAt']) &&
                          isValidMember(incoming(), treeId) &&
                          incoming().createdBy == request.auth.uid &&
                          isTreeEditor(treeId);
@@ -239,10 +272,37 @@ service cloud.firestore {
                          incoming().treeId == existing().treeId &&
                          incoming().createdBy == existing().createdBy &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'fullName', 'gender', 'alive', 'generation', 'fatherId', 'motherId', 'spouseIds', 'birthDate', 'deathDate', 'birthCity', 'branchName', 'phone', 'notes', 'linkedUserId', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'fullName', 'gender', 'alive', 'generation', 'fatherId', 'motherId', 'spouseIds', 'birthDate', 'deathDate', 'birthCity', 'branchName', 'phone', 'notes', 'linkedUserId', 'sortOrder', 'updatedAt']) &&
                          isTreeEditor(treeId);
 
         allow delete: if isSignedIn() && isValidId(treeId) && isValidId(memberId) && isTreeEditor(treeId);
+      }
+
+      // --- /trees/{treeId}/changes/{changeId} ---
+      match /changes/{changeId} {
+        allow get: if isSignedIn() && isValidId(treeId) && isValidId(changeId) && isTreeMember(treeId);
+        allow list: if isSignedIn() && isTreeMember(treeId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(treeId) &&
+                         isValidId(changeId) &&
+                         incoming().keys().hasAll(['treeId', 'actorId', 'actorName', 'changeType', 'summary', 'createdAt']) &&
+                         incoming().keys().hasOnly(['treeId', 'actorId', 'actorName', 'changeType', 'summary', 'targetMemberId', 'targetMemberName', 'diffLabel', 'undoField', 'undoValue', 'undone', 'createdAt']) &&
+                         isValidChangeLog(incoming(), treeId) &&
+                         incoming().actorId == request.auth.uid &&
+                         isTreeEditor(treeId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(treeId) &&
+                         isValidId(changeId) &&
+                         isValidChangeLog(incoming(), treeId) &&
+                         incoming().treeId == existing().treeId &&
+                         incoming().actorId == existing().actorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['undone']) &&
+                         (existing().actorId == request.auth.uid || isTreeOwner(treeId));
+
+        allow delete: if isSignedIn() && isValidId(treeId) && isValidId(changeId) && isTreeOwner(treeId);
       }
 
       // --- /trees/{treeId}/news/{newsId} ---
@@ -254,7 +314,7 @@ service cloud.firestore {
                          isValidId(treeId) &&
                          isValidId(newsId) &&
                          incoming().keys().hasAll(['treeId', 'authorId', 'authorName', 'category', 'title', 'body', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['treeId', 'authorId', 'authorName', 'category', 'title', 'body', 'memberName', 'eventDate', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['treeId', 'authorId', 'authorName', 'category', 'title', 'body', 'memberName', 'eventDate', 'audience', 'locationUrl', 'photoBase64', 'createdAt', 'updatedAt']) &&
                          isValidNews(incoming(), treeId) &&
                          incoming().authorId == request.auth.uid &&
                          isTreeEditor(treeId);
@@ -266,13 +326,60 @@ service cloud.firestore {
                          incoming().treeId == existing().treeId &&
                          incoming().authorId == existing().authorId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'category', 'title', 'body', 'memberName', 'eventDate', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'category', 'title', 'body', 'memberName', 'eventDate', 'audience', 'locationUrl', 'photoBase64', 'updatedAt']) &&
                          (existing().authorId == request.auth.uid || isTreeOwner(treeId));
 
         allow delete: if isSignedIn() &&
                          isValidId(treeId) &&
                          isValidId(newsId) &&
                          (existing().authorId == request.auth.uid || isTreeOwner(treeId));
+      }
+
+      // --- /trees/{treeId}/collaborators/{userId} ---
+      match /collaborators/{userId} {
+        allow get: if isSignedIn() && isValidId(treeId) && isValidId(userId) && isTreeMember(treeId);
+        allow list: if isSignedIn() && isTreeMember(treeId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(treeId) &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isTreeMember(treeId) &&
+                         incoming().keys().hasAll(['treeId', 'userId', 'displayName', 'role', 'joinedAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['treeId', 'userId', 'displayName', 'email', 'role', 'linkedMemberId', 'linkedMemberName', 'joinedAt', 'updatedAt']) &&
+                         isValidCollaborator(incoming(), treeId) &&
+                         incoming().userId == request.auth.uid &&
+                         (
+                           (isTreeOwner(treeId) && incoming().role == 'owner') ||
+                           (!isTreeOwner(treeId) && isTreeEditor(treeId) && incoming().role == 'editor') ||
+                           (!isTreeOwner(treeId) && !isTreeEditor(treeId) && incoming().role == 'viewer')
+                         );
+
+        allow update: if isSignedIn() &&
+                         isValidId(treeId) &&
+                         isValidId(userId) &&
+                         isValidCollaborator(incoming(), treeId) &&
+                         incoming().treeId == existing().treeId &&
+                         incoming().userId == existing().userId &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         (
+                           (
+                             isTreeOwner(treeId) &&
+                             (existing().role != 'owner' || incoming().role == 'owner') &&
+                             (userId == request.auth.uid || incoming().role != 'owner') &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'linkedMemberId', 'linkedMemberName', 'updatedAt'])
+                           ) ||
+                           (
+                             request.auth.uid == userId &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'linkedMemberId', 'linkedMemberName', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(treeId) &&
+                         isValidId(userId) &&
+                         existing().role != 'owner' &&
+                         (isTreeOwner(treeId) || request.auth.uid == userId);
       }
     }
 
@@ -286,7 +393,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(inviteCode) &&
                        incoming().keys().hasAll(['treeId', 'treeName', 'ownerId', 'role', 'active', 'usesCount', 'maxUses', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['treeId', 'treeName', 'ownerId', 'role', 'active', 'usesCount', 'maxUses', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['treeId', 'treeName', 'ownerId', 'role', 'active', 'usesCount', 'maxUses', 'targetMemberId', 'targetMemberName', 'createdAt', 'updatedAt']) &&
                        isValidInvite(incoming()) &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().usesCount == 0 &&
@@ -299,10 +406,10 @@ service cloud.firestore {
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Owner updates active state, role, or maxUses
+                         // Owner updates active state, role, target member, or maxUses
                          (
                            existing().ownerId == request.auth.uid &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['treeName', 'role', 'active', 'maxUses', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['treeName', 'role', 'active', 'maxUses', 'targetMemberId', 'targetMemberName', 'updatedAt'])
                          ) ||
                          // Signed-in user redeems an active invite code (+1 use count)
                          (

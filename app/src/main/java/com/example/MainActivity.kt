@@ -35,6 +35,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.FamilyMember
+import com.example.data.Gender
 import com.example.data.RelationType
 import com.example.data.ShajaraRepository
 import com.example.data.signOutUser
@@ -46,24 +47,34 @@ import com.example.ui.components.TreePosterExporter
 import com.example.ui.components.shareText
 import com.example.ui.screens.AddEditMemberSheet
 import com.example.ui.screens.AddNewsSheet
+import com.example.ui.screens.AssignWifeChildrenSheet
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BulkAddChildrenSheet
 import com.example.ui.screens.CreateTreeDialog
 import com.example.ui.screens.EditProfileDialog
 import com.example.ui.screens.EditTreeDetailsDialog
 import com.example.ui.screens.FirstStepsSheet
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.InviteFamilyScreen
 import com.example.ui.screens.MemberDetailSheet
 import com.example.ui.screens.MyTreesScreen
 import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.PendingActionsSheet
-import com.example.ui.screens.RecentChangesSheet
+import com.example.ui.screens.PendingReviewScreen
+import com.example.ui.screens.QuickAddRelativeSheet
+import com.example.ui.screens.ReassignChildMotherSheet
+import com.example.ui.screens.RecentChangesScreen
 import com.example.ui.screens.RelationshipFinderScreen
 import com.example.ui.screens.SearchMembersSheet
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SiblingsSheet
 import com.example.ui.screens.StatsScreen
+import com.example.ui.screens.TreeMembersScreen
 import com.example.ui.screens.TreeOptionsSheet
 import com.example.ui.screens.TreeSearchOverlayScreen
 import com.example.ui.screens.TreeViewerScreen
+import com.example.ui.screens.YourRoleSheet
+import com.example.ui.state.BirthOrderSorter
 import com.example.ui.state.ShajaraViewModel
 import com.example.ui.state.UiState
 import com.example.ui.theme.ShajaraTheme
@@ -155,6 +166,16 @@ private fun ShajaraAuthenticatedApp(
     val layoutMode by vm.layoutMode.collectAsStateWithLifecycle()
     val focusMemberId by vm.focusMemberId.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
+    val currentRole by vm.currentRole.collectAsStateWithLifecycle()
+    val collaborators by vm.collaboratorsState.collectAsStateWithLifecycle()
+    val changes by vm.changesState.collectAsStateWithLifecycle()
+    val mySelfMemberId by vm.mySelfMemberId.collectAsStateWithLifecycle()
+
+    LaunchedEffect(activeTree?.id, mySelfMemberId) {
+        if (activeTree != null) {
+            vm.ensureCurrentCollaboratorSynced()
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(vm) {
@@ -170,6 +191,11 @@ private fun ShajaraAuthenticatedApp(
     var showCreateTreeDialog by remember { mutableStateOf(false) }
     var showJoinTreeDialog by remember { mutableStateOf(false) }
     var showShareInviteSheet by remember { mutableStateOf(false) }
+    var showInviteFamilyScreen by remember { mutableStateOf(false) }
+    var showTreeMembersScreen by remember { mutableStateOf(false) }
+    var showPendingReviewScreen by remember { mutableStateOf(false) }
+    var showYourRoleSheet by remember { mutableStateOf(false) }
+    var showSiblingsSheet by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showAddNewsSheet by remember { mutableStateOf(false) }
     var showSearchSheet by remember { mutableStateOf(false) }
@@ -178,7 +204,7 @@ private fun ShajaraAuthenticatedApp(
     var showStatsScreen by remember { mutableStateOf(false) }
     var showTreeOptionsSheet by remember { mutableStateOf(false) }
     var showEditTreeDetailsDialog by remember { mutableStateOf(false) }
-    var showRecentChangesSheet by remember { mutableStateOf(false) }
+    var showRecentChangesScreen by remember { mutableStateOf(false) }
     var showFirstStepsSheet by remember { mutableStateOf(false) }
     var showPendingActionsSheet by remember { mutableStateOf(false) }
     var selectedMemberDetail by remember { mutableStateOf<FamilyMember?>(null) }
@@ -187,6 +213,12 @@ private fun ShajaraAuthenticatedApp(
     var editingMember by remember { mutableStateOf<FamilyMember?>(null) }
     var anchorMember by remember { mutableStateOf<FamilyMember?>(null) }
     var initialRelation by remember { mutableStateOf(RelationType.SON) }
+    var formFromQuickAddMenu by remember { mutableStateOf(false) }
+
+    var quickAddMenuAnchor by remember { mutableStateOf<FamilyMember?>(null) }
+    var bulkAddAnchor by remember { mutableStateOf<FamilyMember?>(null) }
+    var assignChildrenPair by remember { mutableStateOf<Pair<FamilyMember, FamilyMember>?>(null) }
+    var reassignChildMotherPair by remember { mutableStateOf<Pair<FamilyMember, FamilyMember>?>(null) }
 
     // Zero-permission SAF Backup Export & Restore launchers
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -231,7 +263,73 @@ private fun ShajaraAuthenticatedApp(
 
     ShajaraTheme(themeMode = themeMode) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (showRelationshipFinder && currentTree != null) {
+            if (showInviteFamilyScreen && currentTree != null) {
+                InviteFamilyScreen(
+                    tree = currentTree,
+                    members = allMembers,
+                    collaborators = collaborators,
+                    selfMemberId = mySelfMemberId,
+                    currentRole = currentRole,
+                    isBusy = isBusy,
+                    onBack = { showInviteFamilyScreen = false },
+                    onCreateTargetedInvite = { role, targetMemberId, targetMemberName, onCodeReady ->
+                        vm.createInvite(
+                            role = role,
+                            maxUses = 1L,
+                            targetMemberId = targetMemberId,
+                            targetMemberName = targetMemberName,
+                            onCreated = onCodeReady,
+                        )
+                    },
+                )
+            } else if (showTreeMembersScreen && currentTree != null) {
+                TreeMembersScreen(
+                    tree = currentTree,
+                    currentUserId = currentUserId,
+                    members = allMembers,
+                    collaborators = collaborators,
+                    invites = invites,
+                    onBack = { showTreeMembersScreen = false },
+                    onOpenInvite = {
+                        showTreeMembersScreen = false
+                        showInviteFamilyScreen = true
+                    },
+                    onOpenRecentChanges = {
+                        showTreeMembersScreen = false
+                        showRecentChangesScreen = true
+                    },
+                    onFocusMember = { memberId ->
+                        showTreeMembersScreen = false
+                        vm.requestFocusMember(memberId)
+                        viewingTreeCanvas = true
+                    },
+                    onChangeRole = vm::updateCollaboratorRole,
+                    onLinkPosition = vm::linkCollaboratorToMember,
+                    onRemoveCollaborator = vm::removeCollaborator,
+                    onToggleInvite = vm::toggleInvite,
+                )
+            } else if (showPendingReviewScreen && currentTree != null) {
+                PendingReviewScreen(
+                    tree = currentTree,
+                    invites = invites,
+                    onBack = { showPendingReviewScreen = false },
+                    onToggleInvite = vm::toggleInvite,
+                )
+            } else if (showRecentChangesScreen && currentTree != null) {
+                RecentChangesScreen(
+                    treeName = currentTree.name,
+                    currentUserId = currentUserId,
+                    canEdit = currentRole.canEdit,
+                    changes = changes,
+                    onBack = { showRecentChangesScreen = false },
+                    onFocusMember = { memberId ->
+                        showRecentChangesScreen = false
+                        vm.requestFocusMember(memberId)
+                        viewingTreeCanvas = true
+                    },
+                    onUndo = vm::undoChange,
+                )
+            } else if (showRelationshipFinder && currentTree != null) {
                 RelationshipFinderScreen(
                     members = allMembers,
                     treeName = currentTree.name,
@@ -242,7 +340,7 @@ private fun ShajaraAuthenticatedApp(
                 StatsScreen(
                     tree = currentTree,
                     members = allMembers,
-                    selfMemberId = userProfile?.selfMemberId ?: immediateFamily.self?.id,
+                    selfMemberId = mySelfMemberId ?: immediateFamily.self?.id,
                     onBack = { showStatsScreen = false },
                 )
             } else if (showSearchOverlay && currentTree != null) {
@@ -265,8 +363,9 @@ private fun ShajaraAuthenticatedApp(
                     members = allMembers,
                     layout = treeLayout,
                     layoutMode = layoutMode,
+                    currentRole = currentRole,
                     focusMemberId = focusMemberId,
-                    selfMemberId = userProfile?.selfMemberId ?: immediateFamily.self?.id,
+                    selfMemberId = mySelfMemberId ?: immediateFamily.self?.id,
                     onBack = { viewingTreeCanvas = false },
                     onOpenSearch = { showSearchOverlay = true },
                     onOpenStats = { showStatsScreen = true },
@@ -275,10 +374,17 @@ private fun ShajaraAuthenticatedApp(
                     onToggleCollapse = vm::toggleCollapse,
                     onMemberClick = { selectedMemberDetail = it },
                     onAddRelativeClick = { anchor ->
-                        editingMember = null
-                        anchorMember = anchor
-                        initialRelation = if (anchor == null) RelationType.STANDALONE else RelationType.SON
-                        showMemberFormSheet = true
+                        if (!currentRole.canEdit) {
+                            scope.launch { snackbarHostState.showSnackbar("صلاحيتك «مشاهد» فقط — لا يمكنك الإضافة") }
+                        } else if (anchor == null) {
+                            editingMember = null
+                            anchorMember = null
+                            formFromQuickAddMenu = false
+                            initialRelation = RelationType.STANDALONE
+                            showMemberFormSheet = true
+                        } else {
+                            quickAddMenuAnchor = anchor
+                        }
                     },
                     onFocusConsumed = { vm.requestFocusMember(null) },
                 )
@@ -296,22 +402,30 @@ private fun ShajaraAuthenticatedApp(
                                 immediateFamily = immediateFamily,
                                 treeStats = treeStats,
                                 newsCount = allNews.size + invites.count { it.active && it.treeId == currentTree?.id },
+                                currentRole = currentRole,
                                 onOpenTree = { if (currentTree != null) viewingTreeCanvas = true },
                                 onCreateTree = { showCreateTreeDialog = true },
                                 onJoinTree = { showJoinTreeDialog = true },
                                 onOpenSearch = { if (currentTree != null) showSearchOverlay = true else showSearchSheet = true },
                                 onOpenPendingActions = { showPendingActionsSheet = true },
                                 onOpenFirstSteps = { showFirstStepsSheet = true },
-                                onOpenShareInvite = { if (currentTree != null) showShareInviteSheet = true },
+                                onOpenShareInvite = { if (currentTree != null) showInviteFamilyScreen = true },
                                 onTriggerBackup = { vm.markCloudBackupSynced() },
                                 onEditProfile = { showEditProfileDialog = true },
                                 onMemberClick = { selectedMemberDetail = it },
                                 onQuickAddRelation = { anchor, relation ->
-                                    editingMember = null
-                                    anchorMember = anchor
-                                    initialRelation = relation
-                                    showMemberFormSheet = true
+                                    if (!currentRole.canEdit) {
+                                        scope.launch { snackbarHostState.showSnackbar("صلاحيتك «مشاهد» فقط — لا يمكنك الإضافة") }
+                                    } else {
+                                        editingMember = null
+                                        anchorMember = anchor
+                                        formFromQuickAddMenu = false
+                                        initialRelation = relation
+                                        showMemberFormSheet = true
+                                    }
                                 },
+                                onOpenSiblings = { showSiblingsSheet = true },
+                                onOpenYourRole = { if (currentTree != null) showYourRoleSheet = true },
                             )
                         }
                     }
@@ -320,6 +434,8 @@ private fun ShajaraAuthenticatedApp(
                         activeTree = currentTree,
                         newsList = allNews,
                         currentUserId = currentUserId,
+                        canPost = currentRole.canEdit,
+                        isOwner = currentRole.isOwner,
                         onAddNews = { showAddNewsSheet = true },
                         onDeleteNews = vm::deleteNews,
                     )
@@ -358,7 +474,7 @@ private fun ShajaraAuthenticatedApp(
                             }
                         },
                         onImportJsonBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) },
-                        onOpenShareInvite = { if (currentTree != null) showShareInviteSheet = true },
+                        onOpenShareInvite = { if (currentTree != null) showInviteFamilyScreen = true },
                         onCycleThemeMode = vm::cycleThemeMode,
                         onToggleCalendarType = vm::toggleCalendarType,
                         onToggleNotifications = vm::toggleNotifications,
@@ -382,7 +498,7 @@ private fun ShajaraAuthenticatedApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = if (viewingTreeCanvas) 24.dp else 94.dp, start = 16.dp, end = 16.dp),
+                    .padding(bottom = if (viewingTreeCanvas || showInviteFamilyScreen || showTreeMembersScreen || showPendingReviewScreen || showRecentChangesScreen) 24.dp else 94.dp, start = 16.dp, end = 16.dp),
             )
         }
 
@@ -421,7 +537,7 @@ private fun ShajaraAuthenticatedApp(
                 isOwner = currentTree.ownerId == currentUserId,
                 isBusy = isBusy,
                 onCreateInvite = { role, maxUses ->
-                    vm.createInvite(role, maxUses) {}
+                    vm.createInvite(role = role, maxUses = maxUses, onCreated = {})
                 },
                 onToggleInvite = vm::toggleInvite,
                 onCopyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
@@ -445,9 +561,20 @@ private fun ShajaraAuthenticatedApp(
 
         if (showAddNewsSheet && currentTree != null) {
             AddNewsSheet(
+                treeName = currentTree.name,
+                currentRole = currentRole,
                 isBusy = isBusy,
-                onPost = { cat, title, body, memberName, eventDate ->
-                    vm.postNews(cat, title, body, memberName, eventDate) {
+                onPost = { cat, title, body, memberName, eventDate, audience, locationUrl, photoBase64 ->
+                    vm.postNews(
+                        category = cat,
+                        title = title,
+                        body = body,
+                        memberName = memberName,
+                        eventDate = eventDate,
+                        audience = audience,
+                        locationUrl = locationUrl,
+                        photoBase64 = photoBase64,
+                    ) {
                         showAddNewsSheet = false
                     }
                 },
@@ -474,15 +601,19 @@ private fun ShajaraAuthenticatedApp(
                 activeInvitesCount = invites.count { it.active && it.treeId == currentTree.id },
                 onInviteFamily = {
                     showTreeOptionsSheet = false
-                    showShareInviteSheet = true
+                    showInviteFamilyScreen = true
                 },
                 onOpenMembersList = {
                     showTreeOptionsSheet = false
-                    showSearchOverlay = true
+                    showTreeMembersScreen = true
                 },
                 onOpenPendingInvites = {
                     showTreeOptionsSheet = false
-                    showShareInviteSheet = true
+                    showPendingReviewScreen = true
+                },
+                onOpenYourRole = {
+                    showTreeOptionsSheet = false
+                    showYourRoleSheet = true
                 },
                 onExportPoster = {
                     showTreeOptionsSheet = false
@@ -502,7 +633,7 @@ private fun ShajaraAuthenticatedApp(
                 },
                 onOpenRecentChanges = {
                     showTreeOptionsSheet = false
-                    showRecentChangesSheet = true
+                    showRecentChangesScreen = true
                 },
                 onExpandAll = {
                     showTreeOptionsSheet = false
@@ -512,8 +643,58 @@ private fun ShajaraAuthenticatedApp(
                     showTreeOptionsSheet = false
                     exportBackupLauncher.launch("shajara_${currentTree.name.replace(" ", "_")}.json")
                 },
+                onDeleteTree = {
+                    showTreeOptionsSheet = false
+                    vm.deleteActiveTree {
+                        viewingTreeCanvas = false
+                        selectedTab = ShajaraTab.TREES
+                    }
+                },
                 onDismiss = { showTreeOptionsSheet = false },
             )
+        }
+
+        if (showYourRoleSheet && currentTree != null) {
+            val myMember = mySelfMemberId?.let { id -> allMembers.find { it.id == id } }
+            YourRoleSheet(
+                treeName = currentTree.name,
+                currentRole = currentRole,
+                linkedMemberName = myMember?.name.orEmpty(),
+                onOpenMembers = {
+                    showYourRoleSheet = false
+                    showTreeMembersScreen = true
+                },
+                onDismiss = { showYourRoleSheet = false },
+            )
+        }
+
+        if (showSiblingsSheet && currentTree != null) {
+            val selfMember = immediateFamily.self
+            if (selfMember != null) {
+                SiblingsSheet(
+                    self = selfMember,
+                    allMembers = allMembers,
+                    canEdit = currentRole.canEdit,
+                    onMemberClick = { member ->
+                        showSiblingsSheet = false
+                        selectedMemberDetail = member
+                    },
+                    onAddSibling = {
+                        showSiblingsSheet = false
+                        editingMember = null
+                        anchorMember = selfMember
+                        formFromQuickAddMenu = true
+                        initialRelation = RelationType.BROTHER
+                        showMemberFormSheet = true
+                    },
+                    onReorderSiblings = { orderedIds ->
+                        vm.reorderMembers(orderedIds)
+                    },
+                    onDismiss = { showSiblingsSheet = false },
+                )
+            } else {
+                showSiblingsSheet = false
+            }
         }
 
         if (showEditTreeDetailsDialog && currentTree != null) {
@@ -529,17 +710,6 @@ private fun ShajaraAuthenticatedApp(
             )
         }
 
-        if (showRecentChangesSheet) {
-            RecentChangesSheet(
-                members = allMembers,
-                onMemberClick = { m ->
-                    showRecentChangesSheet = false
-                    selectedMemberDetail = m
-                },
-                onDismiss = { showRecentChangesSheet = false },
-            )
-        }
-
         if (showFirstStepsSheet) {
             FirstStepsSheet(
                 tree = currentTree,
@@ -548,18 +718,23 @@ private fun ShajaraAuthenticatedApp(
                 invitesCount = invites.count { it.treeId == currentTree?.id },
                 onAddMember = {
                     showFirstStepsSheet = false
-                    editingMember = null
-                    anchorMember = immediateFamily.self
-                    initialRelation = RelationType.SON
-                    showMemberFormSheet = true
+                    if (!currentRole.canEdit) {
+                        scope.launch { snackbarHostState.showSnackbar("صلاحيتك «مشاهد» فقط — لا يمكنك الإضافة") }
+                    } else {
+                        editingMember = null
+                        anchorMember = immediateFamily.self
+                        formFromQuickAddMenu = false
+                        initialRelation = RelationType.SON
+                        showMemberFormSheet = true
+                    }
                 },
                 onInviteFamily = {
                     showFirstStepsSheet = false
-                    if (currentTree != null) showShareInviteSheet = true
+                    if (currentTree != null) showInviteFamilyScreen = true
                 },
                 onEditTree = {
                     showFirstStepsSheet = false
-                    if (currentTree != null) showEditTreeDetailsDialog = true
+                    if (currentTree != null && currentRole.canEdit) showEditTreeDetailsDialog = true
                 },
                 onEditProfile = {
                     showFirstStepsSheet = false
@@ -576,7 +751,7 @@ private fun ShajaraAuthenticatedApp(
                 profileMissing = (userProfile?.completionCount() ?: 0) < 4,
                 onOpenInvites = {
                     showPendingActionsSheet = false
-                    if (currentTree != null) showShareInviteSheet = true
+                    if (currentTree != null) showPendingReviewScreen = true
                 },
                 onOpenNews = {
                     showPendingActionsSheet = false
@@ -590,23 +765,62 @@ private fun ShajaraAuthenticatedApp(
             )
         }
 
+        quickAddMenuAnchor?.let { anchor ->
+            QuickAddRelativeSheet(
+                anchor = anchor,
+                onSelectRelation = { rel ->
+                    quickAddMenuAnchor = null
+                    editingMember = null
+                    anchorMember = anchor
+                    formFromQuickAddMenu = true
+                    initialRelation = rel
+                    showMemberFormSheet = true
+                },
+                onBulkAddChildren = {
+                    quickAddMenuAnchor = null
+                    bulkAddAnchor = anchor
+                },
+                onDismiss = { quickAddMenuAnchor = null },
+            )
+        }
+
+        bulkAddAnchor?.let { anchor ->
+            val membersById = allMembers.associateBy { it.id }
+            val wives = if (anchor.genderEnum == Gender.MALE) {
+                anchor.spouseIds.mapNotNull { membersById[it] }
+                    .filter { it.genderEnum == Gender.FEMALE }
+                    .distinctBy { it.id }
+            } else emptyList()
+            BulkAddChildrenSheet(
+                anchor = anchor,
+                wives = wives,
+                isBusy = isBusy,
+                onSaveBulk = { motherId, drafts ->
+                    vm.addBulkChildren(anchor, motherId, drafts) {
+                        bulkAddAnchor = null
+                    }
+                },
+                onDismiss = { bulkAddAnchor = null },
+            )
+        }
+
         selectedMemberDetail?.let { member ->
             if (currentTree != null) {
                 MemberDetailSheet(
                     member = member,
                     treeName = currentTree.name,
-                    isSelfLinked = userProfile?.selfMemberId == member.id,
+                    allMembers = allMembers,
+                    isSelfLinked = mySelfMemberId == member.id,
+                    canEdit = currentRole.canEdit,
                     onAddRelative = {
                         selectedMemberDetail = null
-                        editingMember = null
-                        anchorMember = member
-                        initialRelation = RelationType.SON
-                        showMemberFormSheet = true
+                        quickAddMenuAnchor = member
                     },
                     onEdit = {
                         selectedMemberDetail = null
                         editingMember = member
                         anchorMember = null
+                        formFromQuickAddMenu = false
                         showMemberFormSheet = true
                     },
                     onFocusInTree = {
@@ -617,6 +831,24 @@ private fun ShajaraAuthenticatedApp(
                     onLinkAsSelf = {
                         vm.linkSelfMember(member.id)
                         selectedMemberDetail = null
+                    },
+                    onOpenMember = { next ->
+                        selectedMemberDetail = next
+                    },
+                    onAssignChildrenToWife = { wife, husband ->
+                        selectedMemberDetail = null
+                        assignChildrenPair = wife to husband
+                    },
+                    onCorrectChildMother = { child, father ->
+                        selectedMemberDetail = null
+                        reassignChildMotherPair = child to father
+                    },
+                    onReorderMembers = { orderedIds ->
+                        vm.reorderMembers(orderedIds)
+                    },
+                    onOpenRelationshipFinder = {
+                        selectedMemberDetail = null
+                        showRelationshipFinder = true
                     },
                     onDelete = {
                         vm.deleteMember(member.id) {
@@ -629,22 +861,98 @@ private fun ShajaraAuthenticatedApp(
         }
 
         if (showMemberFormSheet && currentTree != null) {
+            val capturedAnchor = anchorMember
             AddEditMemberSheet(
                 editingMember = editingMember,
-                anchorMember = anchorMember,
+                anchorMember = capturedAnchor,
                 initialRelation = initialRelation,
+                fromQuickAddMenu = formFromQuickAddMenu,
+                allMembers = allMembers,
                 isBusy = isBusy,
-                onSaveNew = { name, fullName, gender, alive, birthDate, deathDate, birthCity, branchName, phone, notes, rel ->
-                    vm.addMember(name, fullName, gender, alive, birthDate, deathDate, birthCity, branchName, phone, notes, anchorMember, rel) {
+                onSaveNew = { name, fullName, gender, alive, birthDate, deathDate, birthCity, branchName, phone, notes, rel, selectedMotherId ->
+                    vm.addMember(
+                        name = name,
+                        fullName = fullName,
+                        gender = gender,
+                        alive = alive,
+                        birthDate = birthDate,
+                        deathDate = deathDate,
+                        birthCity = birthCity,
+                        branchName = branchName,
+                        phone = phone,
+                        notes = notes,
+                        anchorMember = capturedAnchor,
+                        relation = rel,
+                        selectedMotherId = selectedMotherId,
+                    ) { newId ->
                         showMemberFormSheet = false
+                        // Right after adding a new wife to a husband who already has children,
+                        // ask which of his existing children belong to her!
+                        if (rel == RelationType.SPOUSE &&
+                            gender == Gender.FEMALE &&
+                            capturedAnchor != null &&
+                            capturedAnchor.genderEnum == Gender.MALE
+                        ) {
+                            val existingKids = allMembers.filter { it.fatherId == capturedAnchor.id }
+                            if (existingKids.isNotEmpty()) {
+                                val tempWife = FamilyMember(
+                                    id = newId,
+                                    treeId = currentTree.id,
+                                    name = name.trim(),
+                                    fullName = fullName.trim(),
+                                    gender = Gender.FEMALE.name,
+                                    alive = alive,
+                                    birthDate = birthDate.trim(),
+                                    spouseIds = listOf(capturedAnchor.id),
+                                )
+                                assignChildrenPair = tempWife to capturedAnchor
+                            }
+                        }
                     }
                 },
-                onSaveEdit = { memberId, name, fullName, gender, alive, birthDate, deathDate, birthCity, branchName, phone, notes ->
-                    vm.updateMember(memberId, name, fullName, gender, alive, birthDate, deathDate, birthCity, branchName, phone, notes) {
+                onSaveEdit = { memberId, name, fullName, gender, alive, birthDate, deathDate, birthCity, branchName, phone, notes, updatedMotherId ->
+                    vm.updateMember(memberId, name, fullName, gender, alive, birthDate, deathDate, birthCity, branchName, phone, notes, updatedMotherId) {
                         showMemberFormSheet = false
                     }
                 },
                 onDismiss = { showMemberFormSheet = false },
+            )
+        }
+
+        assignChildrenPair?.let { (wife, husband) ->
+            val husbandKids = BirthOrderSorter.sort(allMembers.filter { it.fatherId == husband.id })
+            val membersById = allMembers.associateBy { it.id }
+            AssignWifeChildrenSheet(
+                wife = wife,
+                husband = husband,
+                husbandChildren = husbandKids,
+                membersById = membersById,
+                isBusy = isBusy,
+                onConfirmAssign = { selectedIds, removedIds ->
+                    vm.assignChildrenToMother(wife.id, wife.name, selectedIds, removedIds) {
+                        assignChildrenPair = null
+                    }
+                },
+                onSkip = { assignChildrenPair = null },
+            )
+        }
+
+        reassignChildMotherPair?.let { (child, father) ->
+            val membersById = allMembers.associateBy { it.id }
+            val wives = father.spouseIds.mapNotNull { membersById[it] }
+                .filter { it.genderEnum == Gender.FEMALE }
+                .distinctBy { it.id }
+            ReassignChildMotherSheet(
+                child = child,
+                father = father,
+                wives = wives,
+                isBusy = isBusy,
+                onSaveMother = { newMotherId ->
+                    vm.updateMemberMother(child.id, newMotherId) {
+                        reassignChildMotherPair = null
+                    }
+                },
+                onDismiss = { reassignChildMotherPair = null },
             )
         }
     }

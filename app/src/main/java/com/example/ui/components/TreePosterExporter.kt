@@ -111,12 +111,26 @@ object TreePosterExporter {
             }
 
             for (edge in layout.spouseEdges) {
-                canvas.drawLine(edge.from.x, edge.from.y, edge.to.x, edge.to.y, spousePaint)
+                if (kotlin.math.abs(edge.from.y - edge.to.y) < 2f) {
+                    canvas.drawLine(edge.from.x, edge.from.y, edge.to.x, edge.to.y, spousePaint)
+                } else {
+                    val midX = (edge.from.x + edge.to.x) / 2f
+                    canvas.drawLine(edge.from.x, edge.from.y, midX, edge.from.y, spousePaint)
+                    canvas.drawLine(midX, edge.from.y, midX, edge.to.y, spousePaint)
+                    canvas.drawLine(midX, edge.to.y, edge.to.x, edge.to.y, spousePaint)
+                }
             }
             for (edge in layout.parentChildEdges) {
-                canvas.drawLine(edge.parentPoint.x, edge.parentPoint.y, edge.parentPoint.x, edge.midY, linePaint)
-                canvas.drawLine(edge.parentPoint.x, edge.midY, edge.childPoint.x, edge.midY, linePaint)
-                canvas.drawLine(edge.childPoint.x, edge.midY, edge.childPoint.x, edge.childPoint.y, linePaint)
+                val route = edge.routePoints
+                if (route.size >= 2) {
+                    for (i in 0 until route.lastIndex) {
+                        canvas.drawLine(route[i].x, route[i].y, route[i + 1].x, route[i + 1].y, linePaint)
+                    }
+                } else {
+                    canvas.drawLine(edge.parentPoint.x, edge.parentPoint.y, edge.parentPoint.x, edge.midY, linePaint)
+                    canvas.drawLine(edge.parentPoint.x, edge.midY, edge.childPoint.x, edge.midY, linePaint)
+                    canvas.drawLine(edge.childPoint.x, edge.midY, edge.childPoint.x, edge.childPoint.y, linePaint)
+                }
             }
 
             val cardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }

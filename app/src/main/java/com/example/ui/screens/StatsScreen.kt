@@ -211,6 +211,23 @@ fun StatsScreen(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                         )
                     }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = tree.name.removePrefix("آل ").trim().take(1).ifBlank { "ش" },
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = NightNavy,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
                 }
                 Text(
                     text = stats.title,
@@ -286,50 +303,65 @@ fun StatsScreen(
                         }
 
                         if (stats.generationDistribution.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text("الأفراد في كل جيل", style = MaterialTheme.typography.labelMedium, color = PureWhite.copy(alpha = 0.72f))
-                            val maxCount = stats.generationDistribution.maxOf { it.second }.coerceAtLeast(1)
-                            stats.generationDistribution.forEach { (gen, count) ->
-                                val isLargest = gen == stats.largestGeneration
+                            Spacer(Modifier.height(6.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(PureWhite.copy(alpha = 0.06f))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "الأفراد في كل جيل",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = PureWhite.copy(alpha = 0.78f),
+                                    textAlign = TextAlign.Center,
+                                )
+                                val maxCount = stats.generationDistribution.maxOf { it.second }.coerceAtLeast(1)
+                                stats.generationDistribution.forEach { (gen, count) ->
+                                    val isLargest = gen == stats.largestGeneration
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text = "الجيل $gen",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = PureWhite.copy(alpha = 0.85f),
+                                            modifier = Modifier.width(56.dp),
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { count.toFloat() / maxCount },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(10.dp)
+                                                .clip(RoundedCornerShape(6.dp)),
+                                            color = if (isLargest) AntiqueGoldLight else PureWhite.copy(alpha = 0.75f),
+                                            trackColor = PureWhite.copy(alpha = 0.14f),
+                                        )
+                                        Text(
+                                            text = count.toString(),
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isLargest) AntiqueGoldLight else PureWhite,
+                                            modifier = Modifier.width(28.dp),
+                                            textAlign = TextAlign.End,
+                                        )
+                                    }
+                                }
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
+                                    GoldDotBadge(size = 7.dp)
                                     Text(
-                                        text = "الجيل $gen",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = PureWhite.copy(alpha = 0.85f),
-                                        modifier = Modifier.width(56.dp),
-                                    )
-                                    LinearProgressIndicator(
-                                        progress = { count.toFloat() / maxCount },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(10.dp)
-                                            .clip(RoundedCornerShape(6.dp)),
-                                        color = if (isLargest) AntiqueGoldLight else PureWhite.copy(alpha = 0.75f),
-                                        trackColor = PureWhite.copy(alpha = 0.12f),
-                                    )
-                                    Text(
-                                        text = count.toString(),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isLargest) AntiqueGoldLight else PureWhite,
-                                        modifier = Modifier.width(28.dp),
-                                        textAlign = TextAlign.End,
+                                        text = "أكبر أجيالها الجيل ${stats.largestGeneration}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                        color = PureWhite,
                                     )
                                 }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                GoldDotBadge(size = 7.dp)
-                                Text(
-                                    text = "أكبر أجيالها الجيل ${stats.largestGeneration}",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                                    color = PureWhite,
-                                )
                             }
                         }
                     }
@@ -377,7 +409,7 @@ fun StatsScreen(
                         )
                     }
                     Text(
-                        text = "الأزواج والزوجات المنضمون من خارج خط الجد الأعلى في الشجرة.",
+                        text = "لا يُحتسبون ضمن أفراد العائلة، وهم الأزواج والزوجات المنضمون من خارج خط الجد الأعلى في الشجرة.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

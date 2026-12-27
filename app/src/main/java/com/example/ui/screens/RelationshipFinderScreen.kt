@@ -343,7 +343,7 @@ fun RelationshipFinderScreen(
                         textAlign = TextAlign.Center,
                     )
 
-                    if (result.commonAncestor != null && result.pathA.size > 1 || result.pathB.size > 1) {
+                    if (result.commonAncestor != null && (result.pathA.size > 1 || result.pathB.size > 1)) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = PureWhite.copy(alpha = 0.08f),

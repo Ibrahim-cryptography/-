@@ -286,10 +286,9 @@ object TreeAnalytics {
         val visited = mutableSetOf<String>()
         fun buildNode(m: FamilyMember, level: Int): OutlineNode {
             visited.add(m.id)
-            val kids = childrenMap[m.id].orEmpty()
-                .filter { it.id !in visited }
-                .sortedBy { it.name }
-                .map { buildNode(it, level + 1) }
+            val kids = BirthOrderSorter.sort(
+                childrenMap[m.id].orEmpty().filter { it.id !in visited }
+            ).map { buildNode(it, level + 1) }
             val desc = kids.sumOf { 1 + it.descendantsCount }
             return OutlineNode(member = m, level = level, children = kids, descendantsCount = desc)
         }
@@ -361,9 +360,9 @@ object TreeAnalytics {
 
         fun traverse(parentId: String, startAngle: Float, sweepAngle: Float, ring: Int) {
             if (ring > 5) return
-            val kids = childrenMap[parentId].orEmpty()
-                .filter { it.id !in visited }
-                .sortedBy { it.name }
+            val kids = BirthOrderSorter.sort(
+                childrenMap[parentId].orEmpty().filter { it.id !in visited }
+            )
             if (kids.isEmpty()) return
             val totalWeight = kids.sumOf { weightCache[it.id] ?: 1 }.coerceAtLeast(1)
             var currentAngle = startAngle

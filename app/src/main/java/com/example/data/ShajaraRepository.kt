@@ -271,6 +271,22 @@ class ShajaraRepository(
             treeRef.set(treePayload).await()
             memberRef.set(rootMemberPayload).await()
 
+            // Register owner in collaborators subcollection with exact tree position
+            val ownerName = auth.currentUser?.displayName?.trim()?.ifBlank { cleanRoot } ?: cleanRoot
+            val ownerEmail = auth.currentUser?.email?.trim().orEmpty()
+            val collabPayload = buildMap<String, Any> {
+                put("treeId", treeRef.id)
+                put("userId", uid)
+                put("displayName", ownerName.take(80))
+                if (ownerEmail.isNotBlank()) put("email", ownerEmail.take(120))
+                put("role", TreeRole.OWNER.key)
+                put("linkedMemberId", memberRef.id)
+                put("linkedMemberName", cleanRoot)
+                put("joinedAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            treeRef.collection("collaborators").document(uid).set(collabPayload).await()
+
             // Save as user's default tree and self member link
             db.collection("users").document(uid).update(
                 mapOf(
@@ -401,6 +417,8 @@ class ShajaraRepository(
         anchorMember: FamilyMember?,
         relation: RelationType,
         allMembers: List<FamilyMember>,
+        selectedMotherId: String? = null,
+        selectedFatherId: String? = null,
     ): Result<String> {
         var path = "trees/$treeId/members"
         return try {
@@ -426,15 +444,17 @@ class ShajaraRepository(
                         generation = (anchorMember.generation + 1L).coerceIn(0L, 200L)
                         if (anchorMember.genderEnum == Gender.MALE) {
                             fatherId = anchorMember.id
-                            val spouse = anchorMember.spouseIds.firstOrNull()?.let { memberById[it] }
-                            if (spouse != null && spouse.genderEnum == Gender.FEMALE) {
-                                motherId = spouse.id
+                            motherId = when {
+                                selectedMotherId != null -> selectedMotherId.takeIf { it.isNotBlank() && it in memberById }
+                                else -> anchorMember.spouseIds.firstOrNull()?.let { memberById[it] }
+                                    ?.takeIf { it.genderEnum == Gender.FEMALE }?.id
                             }
                         } else {
                             motherId = anchorMember.id
-                            val spouse = anchorMember.spouseIds.firstOrNull()?.let { memberById[it] }
-                            if (spouse != null && spouse.genderEnum == Gender.MALE) {
-                                fatherId = spouse.id
+                            fatherId = when {
+                                selectedFatherId != null -> selectedFatherId.takeIf { it.isNotBlank() && it in memberById }
+                                else -> anchorMember.spouseIds.firstOrNull()?.let { memberById[it] }
+                                    ?.takeIf { it.genderEnum == Gender.MALE }?.id
                             }
                         }
                     }
@@ -535,6 +555,203 @@ class ShajaraRepository(
         }
     }
 
+    suspend fun addBulkChildren(
+        treeId: String,
+        anchorMember: FamilyMember,
+        motherId: String?,
+        children: List<BulkChildDraft>,
+        allMembers: List<FamilyMember>,
+    ): Result<Int> {
+        val path = "trees/$treeId/members"
+        return try {
+            val uid = requireUserId()
+            val cleanList = children
+                .map { it.copy(name = it.name.trim().take(80)) }
+                .filter { it.name.isNotEmpty() }
+            require(cleanList.isNotEmpty()) { "يرجى إضافة اسم واحد على الأقل" }
+
+            val treeRef = db.collection("trees").document(treeId)
+            val membersRef = treeRef.collection("members")
+            val byId = allMembers.associateBy { it.id }
+
+            val fatherId: String?
+            val resolvedMotherId: String?
+            if (anchorMember.genderEnum == Gender.MALE) {
+                fatherId = anchorMember.id
+                resolvedMotherId = motherId?.takeIf { it.isNotBlank() && it in byId }
+            } else {
+                resolvedMotherId = anchorMember.id
+                fatherId = anchorMember.spouseIds.firstOrNull()?.let { byId[it] }
+                    ?.takeIf { it.genderEnum == Gender.MALE }?.id
+            }
+
+            val existingMaxOrder = allMembers
+                .filter { it.fatherId == anchorMember.id || it.motherId == anchorMember.id }
+                .maxOfOrNull { it.sortOrder } ?: 0L
+            val generation = (anchorMember.generation + 1L).coerceIn(0L, 200L)
+
+            val batch = db.batch()
+            cleanList.take(80).forEachIndexed { idx, draft ->
+                val newRef = membersRef.document()
+                val payload = buildMap<String, Any> {
+                    put("treeId", treeId)
+                    put("createdBy", uid)
+                    put("name", draft.name)
+                    put("gender", draft.gender.name)
+                    put("alive", true)
+                    put("generation", generation)
+                    if (!fatherId.isNullOrBlank()) put("fatherId", fatherId)
+                    if (!resolvedMotherId.isNullOrBlank()) put("motherId", resolvedMotherId)
+                    put("spouseIds", emptyList<String>())
+                    put("sortOrder", (existingMaxOrder + idx + 1L).coerceIn(-100000L, 100000L))
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                batch.set(newRef, payload)
+            }
+            batch.update(
+                treeRef,
+                mapOf(
+                    "memberCount" to (allMembers.size + cleanList.size).toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.commit().await()
+            Result.success(cleanList.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveMembersSortOrders(
+        treeId: String,
+        orderedMemberIds: List<String>,
+    ): Result<Unit> {
+        val path = "trees/$treeId/members"
+        return try {
+            requireUserId()
+            val membersRef = db.collection("trees").document(treeId).collection("members")
+            val batch = db.batch()
+            orderedMemberIds.take(200).forEachIndexed { index, id ->
+                batch.update(
+                    membersRef.document(id),
+                    mapOf(
+                        "sortOrder" to (index + 1).toLong(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ACTIVITY CHANGE LOGS ---
+
+    fun observeChanges(treeId: String): Flow<List<TreeChangeLog>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank() || treeId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "trees/$treeId/changes"
+        emitAll(
+            db.collection("trees").document(treeId).collection("changes")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        TreeChangeLog::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                        .take(100)
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(fsError ?: error, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun logChange(
+        treeId: String,
+        actorName: String,
+        changeType: ChangeLogType,
+        summary: String,
+        targetMemberId: String = "",
+        targetMemberName: String = "",
+        diffLabel: String = "",
+        undoField: String = "",
+        undoValue: String = "",
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        val path = "trees/$treeId/changes"
+        try {
+            val payload = buildMap<String, Any> {
+                put("treeId", treeId)
+                put("actorId", uid)
+                put("actorName", actorName.trim().ifBlank { "عضو العائلة" }.take(80))
+                put("changeType", changeType.name)
+                put("summary", summary.trim().take(200))
+                if (targetMemberId.isNotBlank()) put("targetMemberId", targetMemberId.take(128))
+                if (targetMemberName.isNotBlank()) put("targetMemberName", targetMemberName.take(80))
+                if (diffLabel.isNotBlank()) put("diffLabel", diffLabel.take(160))
+                if (undoField.isNotBlank()) put("undoField", undoField.take(40))
+                if (undoValue.isNotBlank()) put("undoValue", undoValue.take(128))
+                put("undone", false)
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+            db.collection("trees").document(treeId).collection("changes").document()
+                .set(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+        }
+    }
+
+    suspend fun undoChange(treeId: String, change: TreeChangeLog): Result<Unit> {
+        val path = "trees/$treeId/changes/${change.id}"
+        return try {
+            requireUserId()
+            val treeRef = db.collection("trees").document(treeId)
+            val batch = db.batch()
+            if (change.targetMemberId.isNotBlank() && change.undoField == "motherId") {
+                val memberRef = treeRef.collection("members").document(change.targetMemberId)
+                batch.update(
+                    memberRef,
+                    mapOf(
+                        "motherId" to if (change.undoValue.isBlank()) FieldValue.delete() else change.undoValue,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            } else if (change.changeTypeEnum == ChangeLogType.ADD && change.targetMemberId.isNotBlank()) {
+                batch.delete(treeRef.collection("members").document(change.targetMemberId))
+            }
+            batch.update(treeRef.collection("changes").document(change.id), mapOf("undone" to true))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateMember(
         treeId: String,
         memberId: String,
@@ -571,6 +788,68 @@ class ShajaraRepository(
             }
             db.collection("trees").document(treeId).collection("members").document(memberId)
                 .update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMemberMother(
+        treeId: String,
+        memberId: String,
+        motherId: String?,
+    ): Result<Unit> {
+        val path = "trees/$treeId/members/$memberId"
+        return try {
+            requireUserId()
+            val updates = mapOf<String, Any>(
+                "motherId" to if (motherId.isNullOrBlank()) FieldValue.delete() else motherId.take(128),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            db.collection("trees").document(treeId).collection("members").document(memberId)
+                .update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun assignChildrenToMother(
+        treeId: String,
+        motherId: String,
+        assignedChildIds: List<String>,
+        removedChildIds: List<String> = emptyList(),
+    ): Result<Unit> {
+        val path = "trees/$treeId/members"
+        return try {
+            requireUserId()
+            val membersRef = db.collection("trees").document(treeId).collection("members")
+            val batch = db.batch()
+            assignedChildIds.distinct().take(200).forEach { childId ->
+                batch.update(
+                    membersRef.document(childId),
+                    mapOf(
+                        "motherId" to motherId.take(128),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+            removedChildIds.distinct().filter { it !in assignedChildIds }.take(200).forEach { childId ->
+                batch.update(
+                    membersRef.document(childId),
+                    mapOf(
+                        "motherId" to FieldValue.delete(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -643,6 +922,9 @@ class ShajaraRepository(
         body: String,
         memberName: String,
         eventDate: String,
+        audience: String = "all",
+        locationUrl: String = "",
+        photoBase64: String = "",
     ): Result<Unit> {
         var path = "trees/$treeId/news"
         return try {
@@ -660,6 +942,9 @@ class ShajaraRepository(
                 put("body", body.trim().take(1000))
                 if (memberName.isNotBlank()) put("memberName", memberName.trim().take(80))
                 if (eventDate.isNotBlank()) put("eventDate", eventDate.trim().take(40))
+                put("audience", audience.take(20).ifBlank { "all" })
+                if (locationUrl.isNotBlank()) put("locationUrl", locationUrl.trim().take(500))
+                if (photoBase64.isNotBlank() && photoBase64.length <= 180000) put("photoBase64", photoBase64)
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
@@ -715,10 +1000,202 @@ class ShajaraRepository(
         )
     }
 
+    // --- COLLABORATORS (Owner / Editor / Viewer + Tree Position) ---
+
+    fun observeCollaborators(treeId: String): Flow<List<TreeCollaborator>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank() || treeId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "trees/$treeId/collaborators"
+        emitAll(
+            db.collection("trees").document(treeId).collection("collaborators")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        TreeCollaborator::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareBy<TreeCollaborator> {
+                            when (it.roleEnum) {
+                                TreeRole.OWNER -> 0
+                                TreeRole.EDITOR -> 1
+                                TreeRole.VIEWER -> 2
+                            }
+                        }.thenBy { it.displayName }
+                    )
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(fsError ?: error, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun ensureMyCollaboratorEntry(
+        tree: FamilyTree,
+        displayName: String,
+        email: String,
+        linkedMemberId: String = "",
+        linkedMemberName: String = "",
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        if (uid !in tree.memberUids) return
+        val path = "trees/${tree.id}/collaborators/$uid"
+        try {
+            val ref = db.collection("trees").document(tree.id).collection("collaborators").document(uid)
+            val snap = ref.get().await()
+            val expectedRole = tree.roleOf(uid).key
+            if (!snap.exists()) {
+                val payload = buildMap<String, Any> {
+                    put("treeId", tree.id)
+                    put("userId", uid)
+                    put("displayName", displayName.trim().ifBlank { "عضو العائلة" }.take(80))
+                    if (email.isNotBlank()) put("email", email.trim().take(120))
+                    put("role", expectedRole)
+                    if (linkedMemberId.isNotBlank()) put("linkedMemberId", linkedMemberId.take(128))
+                    if (linkedMemberName.isNotBlank()) put("linkedMemberName", linkedMemberName.take(80))
+                    put("joinedAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                ref.set(payload).await()
+            } else if (snap.getString("linkedMemberId").isNullOrBlank() && linkedMemberId.isNotBlank()) {
+                ref.update(
+                    mapOf(
+                        "linkedMemberId" to linkedMemberId.take(128),
+                        "linkedMemberName" to linkedMemberName.take(80),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+    }
+
+    suspend fun updateCollaboratorRole(
+        tree: FamilyTree,
+        targetUserId: String,
+        newRole: TreeRole,
+    ): Result<Unit> {
+        val path = "trees/${tree.id}/collaborators/$targetUserId"
+        return try {
+            val uid = requireUserId()
+            require(tree.ownerId == uid) { "فقط مالك الشجرة يمكنه تعديل الصلاحيات" }
+            require(targetUserId != tree.ownerId) { "لا يمكن تغيير صلاحية المالك" }
+            require(newRole != TreeRole.OWNER) { "لا يمكن نقل الملكية من هنا" }
+
+            val treeRef = db.collection("trees").document(tree.id)
+            val collabRef = treeRef.collection("collaborators").document(targetUserId)
+            val batch = db.batch()
+            val editorUpdate = if (newRole == TreeRole.EDITOR) {
+                FieldValue.arrayUnion(targetUserId)
+            } else {
+                FieldValue.arrayRemove(targetUserId)
+            }
+            batch.update(
+                treeRef,
+                mapOf("editorUids" to editorUpdate, "updatedAt" to FieldValue.serverTimestamp())
+            )
+            batch.update(
+                collabRef,
+                mapOf("role" to newRole.key, "updatedAt" to FieldValue.serverTimestamp())
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun linkCollaboratorToMember(
+        treeId: String,
+        targetUserId: String,
+        memberId: String,
+        memberName: String,
+        alsoUpdateMemberNode: Boolean,
+    ): Result<Unit> {
+        val path = "trees/$treeId/collaborators/$targetUserId"
+        return try {
+            requireUserId()
+            val treeRef = db.collection("trees").document(treeId)
+            val batch = db.batch()
+            batch.update(
+                treeRef.collection("collaborators").document(targetUserId),
+                mapOf(
+                    "linkedMemberId" to memberId.take(128),
+                    "linkedMemberName" to memberName.take(80),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            if (alsoUpdateMemberNode && memberId.isNotBlank()) {
+                batch.update(
+                    treeRef.collection("members").document(memberId),
+                    mapOf(
+                        "linkedUserId" to targetUserId.take(128),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeCollaborator(
+        tree: FamilyTree,
+        targetUserId: String,
+    ): Result<Unit> {
+        val path = "trees/${tree.id}/collaborators/$targetUserId"
+        return try {
+            val uid = requireUserId()
+            require(tree.ownerId == uid) { "فقط مالك الشجرة يمكنه إزالة الأعضاء" }
+            require(targetUserId != tree.ownerId) { "لا يمكن إزالة المالك من الشجرة" }
+
+            val treeRef = db.collection("trees").document(tree.id)
+            val batch = db.batch()
+            batch.update(
+                treeRef,
+                mapOf(
+                    "memberUids" to FieldValue.arrayRemove(targetUserId),
+                    "editorUids" to FieldValue.arrayRemove(targetUserId),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.delete(treeRef.collection("collaborators").document(targetUserId))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun createInvite(
         tree: FamilyTree,
         role: String = "editor",
         maxUses: Long = 25L,
+        targetMemberId: String = "",
+        targetMemberName: String = "",
     ): Result<String> {
         var path = "invites"
         return try {
@@ -728,17 +1205,19 @@ class ShajaraRepository(
             val ref = db.collection("invites").document(code)
             path = ref.path
             val validRole = if (role == "viewer") "viewer" else "editor"
-            val payload = mapOf(
-                "treeId" to tree.id,
-                "treeName" to tree.name.take(80),
-                "ownerId" to uid,
-                "role" to validRole,
-                "active" to true,
-                "usesCount" to 0L,
-                "maxUses" to maxUses.coerceIn(1L, 1000L),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
+            val payload = buildMap<String, Any> {
+                put("treeId", tree.id)
+                put("treeName", tree.name.take(80))
+                put("ownerId", uid)
+                put("role", validRole)
+                put("active", true)
+                put("usesCount", 0L)
+                put("maxUses", maxUses.coerceIn(1L, 1000L))
+                if (targetMemberId.isNotBlank()) put("targetMemberId", targetMemberId.take(128))
+                if (targetMemberName.isNotBlank()) put("targetMemberName", targetMemberName.take(80))
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
             ref.set(payload).await()
             Result.success(code)
         } catch (e: CancellationException) {
@@ -825,11 +1304,38 @@ class ShajaraRepository(
             )
             batch.commit().await()
 
+            // Register joining user inside collaborators subcollection with their role & optional tree position
+            val currentUser = auth.currentUser
+            val userDisplayName = currentUser?.displayName?.trim()?.ifBlank { "عضو العائلة" } ?: "عضو العائلة"
+            val userEmail = currentUser?.email?.trim().orEmpty()
+            val collabPayload = buildMap<String, Any> {
+                put("treeId", invite.treeId)
+                put("userId", uid)
+                put("displayName", userDisplayName.take(80))
+                if (userEmail.isNotBlank()) put("email", userEmail.take(120))
+                put("role", if (invite.role == "editor") "editor" else "viewer")
+                if (invite.targetMemberId.isNotBlank()) put("linkedMemberId", invite.targetMemberId.take(128))
+                if (invite.targetMemberName.isNotBlank()) put("linkedMemberName", invite.targetMemberName.take(80))
+                put("joinedAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            try {
+                treeRef.collection("collaborators").document(uid).set(collabPayload).await()
+                if (invite.role == "editor" && invite.targetMemberId.isNotBlank()) {
+                    treeRef.collection("members").document(invite.targetMemberId).update(
+                        mapOf("linkedUserId" to uid, "updatedAt" to FieldValue.serverTimestamp())
+                    ).await()
+                }
+            } catch (_: Exception) {
+                // Best-effort collaborator profile backfill happens on tree open
+            }
+
             db.collection("users").document(uid).update(
-                mapOf(
-                    "defaultTreeId" to invite.treeId,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
+                buildMap<String, Any> {
+                    put("defaultTreeId", invite.treeId)
+                    if (invite.targetMemberId.isNotBlank()) put("selfMemberId", invite.targetMemberId.take(128))
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
             ).await()
 
             Result.success(invite.treeId)
@@ -869,6 +1375,7 @@ class ShajaraRepository(
                     put("branchName", m.branchName)
                     put("phone", m.phone)
                     put("notes", m.notes)
+                    put("sortOrder", m.sortOrder)
                 }
             )
         }
@@ -964,6 +1471,8 @@ class ShajaraRepository(
                     if (phone.isNotBlank()) put("phone", phone)
                     val notes = obj.optString("notes", "").take(500)
                     if (notes.isNotBlank()) put("notes", notes)
+                    val sortOrder = obj.optLong("sortOrder", 0L).coerceIn(-100000L, 100000L)
+                    if (sortOrder != 0L) put("sortOrder", sortOrder)
                     put("createdAt", FieldValue.serverTimestamp())
                     put("updatedAt", FieldValue.serverTimestamp())
                 }

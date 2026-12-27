@@ -73,6 +73,7 @@ import com.example.data.FamilyMember
 import com.example.data.FamilyTree
 import com.example.data.Gender
 import com.example.data.RelationType
+import com.example.data.TreeRole
 import com.example.data.UserProfile
 import com.example.ui.components.ArabicFormatting
 import com.example.ui.components.ConcentricRingsBackground
@@ -96,6 +97,7 @@ fun HomeScreen(
     immediateFamily: ImmediateFamily,
     treeStats: TreeStats,
     newsCount: Int,
+    currentRole: TreeRole = TreeRole.OWNER,
     onOpenTree: () -> Unit,
     onCreateTree: () -> Unit,
     onJoinTree: () -> Unit,
@@ -107,6 +109,8 @@ fun HomeScreen(
     onEditProfile: () -> Unit,
     onMemberClick: (FamilyMember) -> Unit,
     onQuickAddRelation: (FamilyMember?, RelationType) -> Unit,
+    onOpenSiblings: () -> Unit = {},
+    onOpenYourRole: () -> Unit = {},
 ) {
     var dismissCompletionCard by remember { mutableStateOf(false) }
 
@@ -228,9 +232,12 @@ fun HomeScreen(
                             stats = treeStats,
                             immediate = immediateFamily,
                             userName = profile?.displayName.orEmpty(),
+                            currentRole = currentRole,
                             onOpenTree = onOpenTree,
                             onMemberClick = onMemberClick,
                             onQuickAddRelation = onQuickAddRelation,
+                            onOpenSiblings = onOpenSiblings,
+                            onOpenYourRole = onOpenYourRole,
                         )
                     }
                 }
@@ -368,9 +375,12 @@ private fun ActiveTreeHeroCard(
     stats: TreeStats,
     immediate: ImmediateFamily,
     userName: String,
+    currentRole: TreeRole,
     onOpenTree: () -> Unit,
     onMemberClick: (FamilyMember) -> Unit,
     onQuickAddRelation: (FamilyMember?, RelationType) -> Unit,
+    onOpenSiblings: () -> Unit,
+    onOpenYourRole: () -> Unit,
 ) {
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_hero_skyline_1798260088466)
@@ -433,6 +443,18 @@ private fun ActiveTreeHeroCard(
                             style = MaterialTheme.typography.labelMedium,
                             color = PureWhite.copy(alpha = 0.85f),
                         )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AntiqueGoldLight.copy(alpha = 0.22f),
+                            modifier = Modifier.clickable { onOpenYourRole() },
+                        ) {
+                            Text(
+                                text = currentRole.arabicLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = AntiqueGoldLight,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -514,7 +536,8 @@ private fun ActiveTreeHeroCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Siblings tile
+                // Siblings tile (clean max-2 avatars + "+N" badge for large families)
+                val extraSibs = (immediate.siblings.size - 2).coerceAtLeast(0)
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = NightNavySoft.copy(alpha = 0.85f),
@@ -522,7 +545,8 @@ private fun ActiveTreeHeroCard(
                         .weight(1f)
                         .height(114.dp)
                         .clickable {
-                            onQuickAddRelation(immediate.self, RelationType.BROTHER)
+                            if (immediate.siblings.isNotEmpty()) onOpenSiblings()
+                            else if (currentRole.canEdit) onQuickAddRelation(immediate.self, RelationType.BROTHER)
                         }
                         .testTag("home_siblings_tile"),
                 ) {
@@ -543,14 +567,34 @@ private fun ActiveTreeHeroCard(
                                     Icon(Icons.Filled.Add, contentDescription = null, tint = PureWhite)
                                 }
                             } else {
-                                Row {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     immediate.siblings.take(2).forEachIndexed { idx, sib ->
                                         MemberAvatarCircle(
                                             gender = sib.genderEnum,
                                             size = 32.dp,
                                             ringWidth = 1.5.dp,
-                                            modifier = Modifier.offset(x = if (idx == 0) 6.dp else (-6).dp),
+                                            modifier = Modifier.offset(x = if (idx == 0) 6.dp else (-4).dp),
                                         )
+                                    }
+                                    if (extraSibs > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = (-10).dp)
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(AntiqueGoldLight)
+                                                .border(1.5.dp, NightNavy, CircleShape),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "+$extraSibs",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                ),
+                                                color = NightNavyDeep,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -564,9 +608,13 @@ private fun ActiveTreeHeroCard(
                         )
                         if (immediate.siblings.isNotEmpty()) {
                             Text(
-                                text = immediate.siblings.take(2).joinToString("، ") { it.name },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PureWhite.copy(alpha = 0.72f),
+                                text = if (immediate.siblings.size <= 2) {
+                                    immediate.siblings.joinToString("، ") { it.name }
+                                } else {
+                                    "${immediate.siblings.size} إخوة • عرض الكل"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
+                                color = PureWhite.copy(alpha = 0.78f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Group
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Spa
 import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,12 +69,14 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.FamilyMember
 import com.example.data.FamilyTree
 import com.example.data.TreeInvite
+import com.example.data.TreeRole
 import com.example.data.UserProfile
 import com.example.ui.components.ArabicFormatting
 import com.example.ui.components.MemberAvatarCircle
 import com.example.ui.state.TreeAnalytics
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.AntiqueGoldLight
+import com.example.ui.theme.ErrorGarnet
 import com.example.ui.theme.NightNavy
 import com.example.ui.theme.PureWhite
 
@@ -89,18 +93,18 @@ fun TreeOptionsSheet(
     onInviteFamily: () -> Unit,
     onOpenMembersList: () -> Unit,
     onOpenPendingInvites: () -> Unit,
+    onOpenYourRole: () -> Unit = {},
     onExportPoster: () -> Unit,
     onEditTreeDetails: () -> Unit,
     onOpenRecentChanges: () -> Unit,
     onExpandAll: () -> Unit,
     onExportJsonBackup: () -> Unit,
+    onDeleteTree: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
-    val roleLabel = when {
-        tree.ownerId == currentUserId -> "مالك"
-        currentUserId in tree.editorUids -> "محرر ومساهم"
-        else -> "مشاهد"
-    }
+    val role = tree.roleOf(currentUserId)
+    val isOwner = role.isOwner
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
@@ -132,16 +136,27 @@ fun TreeOptionsSheet(
                 Column {
                     OptionRow(Icons.Filled.GroupAdd, "ادعُ عائلتك", "كل من يمكنك دعوته للمساهمة مجاناً", onClick = onInviteFamily)
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
-                    OptionRow(Icons.Filled.Group, "أعضاء الشجرة", "تصفح جميع الأفراد المسجلين (${tree.memberCount})", onClick = onOpenMembersList)
+                    OptionRow(
+                        Icons.Filled.Group,
+                        "أعضاء الشجرة",
+                        "إدارة المالك والمشرفين والمشاهدين ومواقعهم (${tree.memberUids.size})",
+                        onClick = onOpenMembersList,
+                    )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
                     OptionRow(
                         Icons.Filled.HourglassEmpty,
                         "بانتظار المراجعة",
-                        if (activeInvitesCount > 0) "$activeInvitesCount دعوة نشطة بانتظار القبول" else "لا توجد دعوات نشطة حالياً",
+                        if (activeInvitesCount > 0) "$activeInvitesCount دعوة نشطة بانتظار القبول" else "لا شيء بانتظار المراجعة",
                         onClick = onOpenPendingInvites,
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
-                    OptionRow(Icons.Filled.Security, "صلاحيتك في الشجرة", roleLabel, showArrow = false, onClick = {})
+                    OptionRow(
+                        Icons.Filled.Security,
+                        "صلاحيتك في الشجرة",
+                        role.arabicLabel,
+                        showArrow = true,
+                        onClick = onOpenYourRole,
+                    )
                 }
             }
 
@@ -192,16 +207,65 @@ fun TreeOptionsSheet(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
                 Column {
-                    OptionRow(Icons.Filled.Edit, "تعديل بيانات الشجرة", "تعديل اسم العائلة أو الوصف", onClick = onEditTreeDetails)
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
-                    OptionRow(Icons.Filled.History, "آخر التغييرات", "أحدث الإضافات والتعديلات على الأفراد", onClick = onOpenRecentChanges)
+                    if (role.canEdit) {
+                        OptionRow(Icons.Filled.Edit, "إعدادات الشجرة", "تعديل اسم العائلة أو الوصف", onClick = onEditTreeDetails)
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
+                    }
+                    OptionRow(Icons.Filled.History, "آخر التغييرات", "أحدث الإضافات والتعديلات والصلاحيات", onClick = onOpenRecentChanges)
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
                     OptionRow(Icons.Filled.UnfoldMore, "توسيع جميع الفروع", "إظهار كل الأجيال في المخطط", onClick = onExpandAll)
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
                     OptionRow(Icons.Filled.CloudDownload, "تصدير نسخة احتياطية (JSON)", "حفظ نسخة كاملة على جهازك مجاناً", onClick = onExportJsonBackup)
+                    if (isOwner) {
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
+                        OptionRow(
+                            icon = Icons.Filled.DeleteForever,
+                            title = "حذف الشجرة",
+                            subtitle = "متاح للمالك فقط — يحذف الشجرة نهائياً",
+                            isDestructive = true,
+                            onClick = { showDeleteConfirm = true },
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm && isOwner) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    "حذف شجرة «${tree.name}»؟",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = ErrorGarnet,
+                )
+            },
+            text = {
+                Text(
+                    "هذا الإجراء متاح لمالك الشجرة فقط ولا يمكن التراجع عنه. ستفقد الوصول إلى الشجرة من قائمة أشجارك.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteTree()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorGarnet),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("حذف نهائياً", color = PureWhite, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("إلغاء")
+                }
+            },
+        )
     }
 }
 
@@ -211,6 +275,7 @@ private fun OptionRow(
     title: String,
     subtitle: String,
     showArrow: Boolean = true,
+    isDestructive: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
@@ -225,17 +290,26 @@ private fun OptionRow(
             modifier = Modifier
                 .size(42.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(if (isDestructive) ErrorGarnet.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (isDestructive) ErrorGarnet else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp),
+            )
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (isDestructive) ErrorGarnet else MaterialTheme.colorScheme.onSurface,
+            )
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (showArrow) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = if (isDestructive) ErrorGarnet else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
