@@ -14,6 +14,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -42,7 +43,11 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope,
 ) {
-    if (Firebase.auth.currentUser != null) {
+    if (runCatching { FirebaseApp.getApps(context).isEmpty() }.getOrDefault(true)) {
+        onUnauthenticated()
+        return
+    }
+    if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
         onAuthSuccess()
         return
     }
@@ -92,6 +97,10 @@ fun onGoogleSignInClicked(
         onAuthError("تعذر تشغيل تسجيل الدخول بدون نافذة نشطة")
         return
     }
+    if (runCatching { FirebaseApp.getApps(context).isEmpty() }.getOrDefault(true)) {
+        onAuthError("إعدادات السحابة غير مكتملة (google-services.json)")
+        return
+    }
     val clientId = resolveWebClientId(context) ?: run {
         onAuthError("إعدادات Google Sign-In غير مكتملة (default_web_client_id)")
         return
@@ -134,7 +143,7 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 onSignOutComplete()
             }
         }
