@@ -79,6 +79,25 @@ jobs:
           fi
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
+      - name: Restore google-services.json (if secret provided)
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Using existing app/google-services.json."
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            FIRST_CHAR="$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | head -c 1)"
+            if [ "$FIRST_CHAR" = "{" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            fi
+            echo "Restored app/google-services.json from GitHub secret."
+          else
+            echo "Warning: app/google-services.json not found and GOOGLE_SERVICES_JSON secret is not set. Building without Firebase config."
+          fi
+
       - name: Make gradlew executable
         run: chmod +x gradlew
 
