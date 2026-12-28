@@ -31,19 +31,20 @@ export function clearLocalFirebaseConfig() {
 export function parseFirebaseConfigInput(rawText) {
   const trimmed = String(rawText || '').trim();
   if (!trimmed) throw new Error('الرجاء لصق إعدادات فايربيس');
-  // Accept full JS snippet like `const firebaseConfig = { ... };` or pure JSON
-  const match = trimmed.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error('لم يُعثر على كائن إعدادات صالح');
-  let candidate = match[0];
+  // Prefer the `firebaseConfig = { ... }` object so `import { initializeApp }` doesn't interfere
+  const configMatch = trimmed.match(/firebaseConfig\s*=\s*(\{[^}]*\})/);
+  const fallbackMatch = trimmed.match(/\{[^}]*apiKey[\s\S]*?\}/);
+  const candidate = (configMatch && configMatch[1]) || (fallbackMatch && fallbackMatch[0]);
+  if (!candidate) throw new Error('لم يُعثر على كائن إعدادات صالح');
   try {
     const obj = JSON.parse(candidate);
     if (!obj.apiKey) throw new Error('apiKey مفقود');
     return obj;
   } catch {
-    // Convert unquoted JS object keys (e.g. apiKey: "...") to valid JSON
+    // Only quote unquoted keys at the start of an entry (after { , or newline), leaving colons inside values untouched
     const jsonLike = candidate
-      .replace(/(['"])?([a-zA-Z0-9_]+)(['"])?\s*:/g, '"$2":')
-      .replace(/'/g, '"')
+      .replace(/([{,\n\r]\s*)(['"]?)([a-zA-Z0-9_]+)\2\s*:/g, '$1"$3":')
+      .replace(/'([^']*)'/g, '"$1"')
       .replace(/,\s*}/g, '}');
     const obj = JSON.parse(jsonLike);
     if (!obj.apiKey) throw new Error('apiKey مفقود');
