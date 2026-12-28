@@ -1,10 +1,9 @@
-const CACHE_NAME = 'shajara-web-v3';
+const CACHE_NAME = 'shajara-web-v4';
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
   './manifest.json',
-  './firebase-config.js',
   './assets/logo.jpg',
   './assets/hero.jpg',
   './js/config.js',
@@ -38,21 +37,18 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('firebase-config.js')) {
-    event.respondWith(fetch(req).catch(() => caches.match(req)));
+    event.respondWith(fetch(req, { cache: 'no-store' }).catch(() => new Response('window.SHAJARA_FIREBASE_CONFIG=null;', { headers: { 'content-type': 'application/javascript' } })));
     return;
   }
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const fetchPromise = fetch(req)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || fetchPromise;
-    })
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
   );
 });
