@@ -237,7 +237,7 @@ function renderAuthScreen() {
         </div>
         <div id="auth-err" class="error-box" style="display:none;"></div>
         <button class="btn-primary" id="google-signin-btn">تسجيل الدخول بحساب جوجل</button>
-        <button class="btn-outline" id="auth-reconfig-btn" style="width:100%;margin-top:4px;">تعديل إعدادات فايربيس</button>
+        ${!window.SHAJARA_FIREBASE_CONFIG ? `<button class="btn-outline" id="auth-reconfig-btn" style="width:100%;margin-top:4px;">تعديل إعدادات فايربيس</button>` : ''}
       </div>
     </div>
   `;
@@ -258,7 +258,7 @@ function renderAuthScreen() {
       errEl.style.display = 'block';
     }
   });
-  appRoot.querySelector('#auth-reconfig-btn').addEventListener('click', () => {
+  appRoot.querySelector('#auth-reconfig-btn')?.addEventListener('click', () => {
     clearLocalFirebaseConfig();
     state.phase = 'setup';
     render();

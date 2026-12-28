@@ -195,7 +195,7 @@ export function renderSettingsView(state) {
         </div>` : ''}
 
         <div class="card">
-          <button class="btn-outline" id="btn-change-fb-config" style="width:100%;margin-bottom:10px;">${icon('cloud', 18)} إعدادات اتصال فايربيس</button>
+          ${!window.SHAJARA_FIREBASE_CONFIG ? `<button class="btn-outline" id="btn-change-fb-config" style="width:100%;margin-bottom:10px;">${icon('cloud', 18)} إعدادات اتصال فايربيس</button>` : ''}
           <button class="btn-danger" id="btn-signout" style="width:100%;">${icon('logout', 18)} تسجيل الخروج</button>
         </div>
       </div>
