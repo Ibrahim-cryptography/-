@@ -1,0 +1,21 @@
+{
+  "name": "شجرة - شجرة العائلة",
+  "short_name": "شجرة",
+  "description": "احفظ أنساب عائلتك وتاريخها وشاركها بأناقة وأمان على الآيفون والأندرويد والويب.",
+  "dir": "rtl",
+  "lang": "ar",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#08253E",
+  "theme_color": "#08253E",
+  "icons": [
+    {
+      "src": "./assets/logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,935 @@
+import {
+  FIREBASE_SETTINGS_URL, FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID,
+  ROLE_META, canEditRole, escapeHtml, getTreeRole, resolveFirebaseConfig,
+  saveLocalFirebaseConfig, clearLocalFirebaseConfig, parseFirebaseConfigInput,
+  getSavedTheme, applyTheme, compressImageToBase64, NEWS_CATEGORIES,
+} from './config.js';
+import {
+  initFirebase, onAuthChanged, finishRedirectSignIn, signInWithGoogle, signOutUser,
+  ensureUserProfile, updateUserProfile, listenUserProfile, listenTrees, listenTreeData,
+  listenOwnerInvites, createTree, deleteTree, addMember, updateMember, deleteMember,
+  undoChange, createNews, deleteNews, createInvite, deleteInvite, joinTreeByInvite,
+  updateCollaboratorRole, removeCollaborator, exportTreeAsJson, backupTreeTimestamp,
+} from './firebase-api.js';
+import { computeStats, sortByBirthOrder } from './tree-engine.js';
+import { icon, avatarHtml, showToast, openSheet, closeModal, confirmDialog } from './ui-components.js';
+import { mountTreeViewer } from './tree-viewer.js';
+import {
+  renderNewsView, renderTreesView, renderSettingsView, statsSheetHtml,
+  mountRelationshipFinder, renderManageSheetHtml, bindCopyButtons,
+} from './views-secondary.js';
+
+// Register service worker for iOS Safari / Android PWA shell caching
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+applyTheme(getSavedTheme());
+
+const state = {
+  phase: 'boot', // 'boot' | 'setup' | 'auth' | 'app'
+  user: null,
+  profile: null,
+  trees: [],
+  activeTreeId: null,
+  activeTree: null,
+  role: 'viewer',
+  members: [],
+  news: [],
+  collaborators: [],
+  changes: [],
+  invites: [],
+  tab: 'home', // 'home' | 'news' | 'trees' | 'settings'
+  newsFilter: 'ALL',
+  treeViewerOpen: false,
+};
+
+let unsubProfile = null;
+let unsubTrees = null;
+let unsubTreeData = null;
+let unsubInvites = null;
+
+const appRoot = document.getElementById('app');
+
+function actorInfo() {
+  return {
+    uid: state.user?.uid || '',
+    displayName: state.profile?.displayName || state.user?.displayName || 'مستخدم',
+  };
+}
+
+function clearSubscriptions() {
+  [unsubProfile, unsubTrees, unsubTreeData, unsubInvites].forEach((fn) => fn && fn());
+  unsubProfile = unsubTrees = unsubTreeData = unsubInvites = null;
+}
+
+function selectActiveTree(treeId) {
+  const found = state.trees.find((t) => t.id === treeId) || state.trees[0] || null;
+  if (!found) {
+    state.activeTreeId = null;
+    state.activeTree = null;
+    state.role = 'viewer';
+    state.members = [];
+    state.news = [];
+    state.collaborators = [];
+    state.changes = [];
+    state.invites = [];
+    if (unsubTreeData) { unsubTreeData(); unsubTreeData = null; }
+    if (unsubInvites) { unsubInvites(); unsubInvites = null; }
+    return;
+  }
+  const changed = state.activeTreeId !== found.id;
+  state.activeTreeId = found.id;
+  state.activeTree = found;
+  state.role = getTreeRole(found, state.user?.uid);
+  if (!changed) return;
+
+  if (unsubTreeData) unsubTreeData();
+  unsubTreeData = listenTreeData(found.id, {
+    onMembers: (rows) => { state.members = sortByBirthOrder(rows); render(); },
+    onNews: (rows) => { state.news = rows; render(); },
+    onCollaborators: (rows) => { state.collaborators = rows; render(); },
+    onChanges: (rows) => { state.changes = rows; render(); },
+    onError: (err) => console.warn('Tree listener note:', err?.message || err),
+  });
+
+  if (unsubInvites) unsubInvites();
+  if (state.role === 'owner') {
+    unsubInvites = listenOwnerInvites(state.user.uid, found.id, (rows) => {
+      state.invites = rows;
+      render();
+    });
+  } else {
+    state.invites = [];
+  }
+}
+
+async function bootstrap() {
+  const config = resolveFirebaseConfig();
+  if (!config) {
+    state.phase = 'setup';
+    render();
+    return;
+  }
+  try {
+    await initFirebase(config);
+    await finishRedirectSignIn();
+    onAuthChanged(async (user) => {
+      if (!user) {
+        clearSubscriptions();
+        state.user = null;
+        state.profile = null;
+        state.trees = [];
+        state.activeTree = null;
+        state.activeTreeId = null;
+        state.treeViewerOpen = false;
+        state.phase = 'auth';
+        render();
+        return;
+      }
+      state.user = user;
+      state.phase = 'app';
+      try {
+        state.profile = await ensureUserProfile(user);
+      } catch (err) {
+        showToast('تعذر تحميل الملف الشخصي', 'error');
+      }
+      render();
+
+      if (unsubProfile) unsubProfile();
+      unsubProfile = listenUserProfile(user.uid, (p) => {
+        if (p) { state.profile = p; render(); }
+      });
+
+      if (unsubTrees) unsubTrees();
+      unsubTrees = listenTrees(user.uid, (rows) => {
+        state.trees = rows;
+        const preferred = state.activeTreeId || state.profile?.defaultTreeId || rows[0]?.id;
+        selectActiveTree(preferred);
+        render();
+      }, (err) => {
+        showToast('خطأ في قراءة الأشجار: ' + (err?.message || ''), 'error');
+      });
+    });
+  } catch (err) {
+    showToast('تحقق من صحة إعدادات فايربيس', 'error');
+    state.phase = 'setup';
+    render();
+  }
+}
+
+function renderSetupScreen() {
+  appRoot.innerHTML = `
+    <div class="auth-screen">
+      <div class="auth-hero">
+        <img class="auth-hero-img" src="./assets/hero.jpg" alt="خلفية تراثية" />
+        <div class="auth-hero-scrim"></div>
+        <div class="auth-hero-content">
+          <div class="auth-logo-box"><img src="./assets/logo.jpg" alt="شعار شجرة" /></div>
+          <h1>شجرة</h1>
+          <p>إعداد الاتصال السحابي لمرة واحدة لربط نسخة الويب بنفس بيانات تطبيق الأندرويد</p>
+        </div>
+      </div>
+      <div class="auth-body">
+        <div class="card">
+          <h3 class="card-title" style="margin-bottom:8px;">ربط مشروع فايربيس</h3>
+          <p class="muted" style="margin:0 0 12px;line-height:1.7;">
+            افتح إعدادات المشروع ثم أضف تطبيق ويب وانسخ كائن الإعدادات والصقه بالأسفل. يُحفظ بأمان داخل متصفحك فقط، أو يمكنك وضعه في سر جيت هب باسم
+            <strong style="direction:ltr;display:inline-block;">FIREBASE_WEB_CONFIG</strong>
+          </p>
+          <a class="btn-soft" href="${FIREBASE_SETTINGS_URL}" target="_blank" rel="noopener" style="width:100%;text-decoration:none;margin-bottom:12px;">
+            ${icon('cloud', 18)} فتح إعدادات فايربيس
+          </a>
+          <div class="code-box" style="margin-bottom:12px;">
+            Project: ${FIREBASE_PROJECT_ID}<br/>
+            Database: ${FIRESTORE_DATABASE_ID}
+          </div>
+          <div class="field">
+            <label>الصق كائن firebaseConfig</label>
+            <textarea id="fb-config-input" dir="ltr" placeholder='{"apiKey":"...","authDomain":"...","projectId":"${FIREBASE_PROJECT_ID}","appId":"..."}'></textarea>
+          </div>
+          <div id="fb-setup-err" class="error-box" style="display:none;margin-bottom:10px;"></div>
+          <button class="btn-primary" id="fb-save-btn">حفظ الاتصال وبدء الاستخدام</button>
+        </div>
+      </div>
+    </div>
+  `;
+  appRoot.querySelector('#fb-save-btn').addEventListener('click', () => {
+    const errEl = appRoot.querySelector('#fb-setup-err');
+    errEl.style.display = 'none';
+    try {
+      const cfg = parseFirebaseConfigInput(appRoot.querySelector('#fb-config-input').value);
+      saveLocalFirebaseConfig(cfg);
+      location.reload();
+    } catch (err) {
+      errEl.textContent = err.message || 'صيغة غير صحيحة';
+      errEl.style.display = 'block';
+    }
+  });
+}
+
+function renderAuthScreen() {
+  appRoot.innerHTML = `
+    <div class="auth-screen">
+      <div class="auth-hero">
+        <img class="auth-hero-img" src="./assets/hero.jpg" alt="خلفية تراثية" />
+        <div class="auth-hero-scrim"></div>
+        <div class="auth-hero-content">
+          <div class="auth-logo-box"><img src="./assets/logo.jpg" alt="شعار شجرة" /></div>
+          <h1>شجرة</h1>
+          <p>احفظ أنساب عائلتك وتاريخها في مكان واحد أنيق وآمن</p>
+        </div>
+      </div>
+      <div class="auth-body">
+        <div class="feature-row">
+          <div class="feature-icon">${icon('cloud', 22)}</div>
+          <div><h3>مزامنة سحابية فورية</h3><p>نفس البيانات بين الآيفون والأندرويد والكمبيوتر تلقائيا.</p></div>
+        </div>
+        <div class="feature-row">
+          <div class="feature-icon">${icon('group', 22)}</div>
+          <div><h3>دعوة ومشاركة العائلة</h3><p>شارك رمز دعوة مع أقاربك بصلاحية مشرف أو مشاهد.</p></div>
+        </div>
+        <div class="feature-row">
+          <div class="feature-icon">${icon('tree', 22)}</div>
+          <div><h3>سعة لمئات الأفراد مجانا</h3><p>تصميم تراثي أنيق مع بحث فوري وإحصاءات وحساب القرابة.</p></div>
+        </div>
+        <div id="auth-err" class="error-box" style="display:none;"></div>
+        <button class="btn-primary" id="google-signin-btn">تسجيل الدخول بحساب جوجل</button>
+        <button class="btn-outline" id="auth-reconfig-btn" style="width:100%;margin-top:4px;">تعديل إعدادات فايربيس</button>
+      </div>
+    </div>
+  `;
+  appRoot.querySelector('#google-signin-btn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const errEl = appRoot.querySelector('#auth-err');
+    errEl.style.display = 'none';
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span> جارٍ الدخول...';
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'تسجيل الدخول بحساب جوجل';
+      errEl.textContent = err?.code === 'auth/unauthorized-domain'
+        ? 'أضف نطاق github.io في Firebase Authentication → Settings → Authorized domains'
+        : (err?.message || 'تعذر تسجيل الدخول');
+      errEl.style.display = 'block';
+    }
+  });
+  appRoot.querySelector('#auth-reconfig-btn').addEventListener('click', () => {
+    clearLocalFirebaseConfig();
+    state.phase = 'setup';
+    render();
+  });
+}
+
+function renderHomeView() {
+  const tree = state.activeTree;
+  const stats = computeStats(state.members);
+  const roleMeta = ROLE_META[state.role] || ROLE_META.viewer;
+  const selfId = state.profile?.selfMemberId;
+  const stripMembers = state.members.slice(0, 12);
+
+  const heroHtml = tree ? `
+    <div class="hero-tree-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <span class="hero-role-pill">${escapeHtml(roleMeta.label)}</span>
+        <span style="font-size:12px;opacity:0.8;">${escapeHtml(state.profile?.displayName || '')}</span>
+      </div>
+      <h2 class="hero-tree-name">${escapeHtml(tree.name)}</h2>
+      <p class="hero-tree-desc">${escapeHtml(tree.description || 'شجرة عائلة متعاونة محفوظة في السحابة')}</p>
+      <div class="hero-stats-row">
+        <div class="hero-stat-pill"><strong>${stats.total}</strong><span>الأفراد</span></div>
+        <div class="hero-stat-pill"><strong>${stats.generationCount}</strong><span>الأجيال</span></div>
+        <div class="hero-stat-pill"><strong>${state.news.length}</strong><span>الأخبار</span></div>
+      </div>
+      <button class="btn-primary" id="home-open-tree">${icon('tree', 20)} استعراض الشجرة التفاعلية</button>
+    </div>
+  ` : `
+    <div class="hero-tree-card" style="text-align:center;">
+      <h2 class="hero-tree-name">ابدأ شجرة عائلتك</h2>
+      <p class="hero-tree-desc" style="margin-bottom:16px;">أنشئ شجرة جديدة أو انضم إلى شجرة عائلتك باستخدام رمز الدعوة.</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <button class="btn-primary" id="home-create-tree">${icon('plus', 18)} شجرة جديدة</button>
+        <button class="btn-outline" id="home-join-tree" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.28);">${icon('key', 18)} رمز دعوة</button>
+      </div>
+    </div>
+  `;
+
+  const familyStripHtml = tree && stripMembers.length ? `
+    <div class="card">
+      <div class="card-title-row">
+        <h3 class="card-title">أفراد الشجرة</h3>
+        <button class="btn-soft" id="home-see-all" style="min-height:36px;padding:0 12px;">عرض الكل</button>
+      </div>
+      <div class="family-strip">
+        ${stripMembers.map((m) => `
+          <button class="family-chip" data-member-chip="${escapeHtml(m.id)}">
+            ${avatarHtml(m)}
+            <span>${escapeHtml(m.name)}</span>
+            <small>${m.id === selfId ? 'أنت' : ('الجيل ' + (Number(m.generation || 0) + 1))}</small>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  const quickActionsHtml = tree ? `
+    <div class="quick-grid">
+      ${canEditRole(state.role) ? `
+      <button class="quick-tile" id="qa-add-member">
+        <div class="qt-icon gold">${icon('plus', 20)}</div>
+        <strong>إضافة فرد</strong>
+        <span>أضف ابنا أو والدا أو زوجا</span>
+      </button>` : ''}
+      <button class="quick-tile" id="qa-relation">
+        <div class="qt-icon">${icon('link', 20)}</div>
+        <strong>صلة القرابة</strong>
+        <span>احسب القرابة بين فردين</span>
+      </button>
+      <button class="quick-tile" id="qa-stats">
+        <div class="qt-icon">${icon('stats', 20)}</div>
+        <strong>الإحصاءات</strong>
+        <span>الأجيال والفروع والأحياء</span>
+      </button>
+      <button class="quick-tile" id="qa-members">
+        <div class="qt-icon gold">${icon('group', 20)}</div>
+        <strong>المشاركون والدعوات</strong>
+        <span>${state.collaborators.length} مشارك في الشجرة</span>
+      </button>
+    </div>
+  ` : '';
+
+  const latestNewsHtml = tree && state.news.length ? `
+    <div class="card">
+      <div class="card-title-row">
+        <h3 class="card-title">آخر الأخبار</h3>
+        <button class="btn-soft" id="home-goto-news" style="min-height:36px;padding:0 12px;">كل الأخبار</button>
+      </div>
+      <div class="list-stack">
+        ${state.news.slice(0, 2).map((n) => `
+          <div class="row-item" style="background:var(--bg);">
+            <div class="meta">
+              <strong>${escapeHtml(n.title)}</strong>
+              <small>${escapeHtml((NEWS_CATEGORIES[n.category]?.label || 'خبر عام') + ' • ' + (n.authorName || ''))}</small>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  return `
+    <div class="page-wrap">
+      <div class="navy-backdrop"></div>
+      <div class="page-content">
+        <div class="top-header">
+          <div>
+            <h1>شجرة</h1>
+            <div class="subtitle">${tree ? escapeHtml(tree.name) : 'أهلا بك'}</div>
+          </div>
+          <div class="header-actions">
+            ${tree ? `<button class="icon-btn translucent" id="home-search-btn" aria-label="بحث">${icon('search', 22)}</button>` : ''}
+            <button class="icon-btn translucent" id="home-news-btn" aria-label="الأخبار">
+              ${icon('bell', 22)}
+              ${state.news.length ? `<span class="badge-dot">${Math.min(9, state.news.length)}</span>` : ''}
+            </button>
+          </div>
+        </div>
+        ${heroHtml}
+        ${quickActionsHtml}
+        ${familyStripHtml}
+        ${latestNewsHtml}
+      </div>
+    </div>
+  `;
+}
+
+function renderBottomNav() {
+  const tabs = [
+    ['home', 'الرئيسية', 'home'],
+    ['news', 'الأخبار', 'news'],
+    ['trees', 'أشجاري', 'tree'],
+    ['settings', 'الإعدادات', 'settings'],
+  ];
+  return `
+    <nav class="floating-nav-wrap" aria-label="التنقل الرئيسي">
+      <div class="floating-nav">
+        ${tabs.map(([id, label, ic]) => `
+          <button class="nav-item ${state.tab === id ? 'active' : ''}" data-tab="${id}">
+            ${icon(ic, 22)}
+            <span>${label}</span>
+          </button>
+        `).join('')}
+      </div>
+    </nav>
+  `;
+}
+
+function render() {
+  if (state.phase === 'setup') return renderSetupScreen();
+  if (state.phase === 'auth') return renderAuthScreen();
+  if (state.phase !== 'app') return;
+
+  if (state.treeViewerOpen && state.activeTree) {
+    mountTreeViewer({
+      container: appRoot,
+      tree: state.activeTree,
+      members: state.members,
+      role: state.role,
+      onClose: () => { state.treeViewerOpen = false; render(); },
+      onMemberTap: (m) => openMemberDetailSheet(m),
+      onQuickAddChild: (m) => openAddMemberSheet({ parentMember: m }),
+      onOpenStats: () => openStatsSheet(),
+      onOpenRelation: () => openRelationSheet(),
+    });
+    return;
+  }
+
+  let bodyHtml = '';
+  if (state.tab === 'home') bodyHtml = renderHomeView();
+  else if (state.tab === 'news') bodyHtml = renderNewsView(state);
+  else if (state.tab === 'trees') bodyHtml = renderTreesView(state);
+  else if (state.tab === 'settings') bodyHtml = renderSettingsView(state);
+
+  appRoot.innerHTML = bodyHtml + renderBottomNav();
+  bindMainEvents();
+}
+
+function bindMainEvents() {
+  appRoot.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.tab = btn.dataset.tab;
+      render();
+      window.scrollTo(0, 0);
+    });
+  });
+
+  // Home bindings
+  appRoot.querySelector('#home-open-tree')?.addEventListener('click', () => { state.treeViewerOpen = true; render(); });
+  appRoot.querySelector('#home-see-all')?.addEventListener('click', () => { state.treeViewerOpen = true; render(); });
+  appRoot.querySelector('#home-search-btn')?.addEventListener('click', () => { state.treeViewerOpen = true; render(); });
+  appRoot.querySelector('#home-news-btn')?.addEventListener('click', () => { state.tab = 'news'; render(); });
+  appRoot.querySelector('#home-goto-news')?.addEventListener('click', () => { state.tab = 'news'; render(); });
+  appRoot.querySelector('#home-create-tree')?.addEventListener('click', openCreateTreeSheet);
+  appRoot.querySelector('#home-join-tree')?.addEventListener('click', openJoinTreeSheet);
+  appRoot.querySelector('#qa-add-member')?.addEventListener('click', () => openAddMemberSheet({}));
+  appRoot.querySelector('#qa-relation')?.addEventListener('click', openRelationSheet);
+  appRoot.querySelector('#qa-stats')?.addEventListener('click', openStatsSheet);
+  appRoot.querySelector('#qa-members')?.addEventListener('click', openManageSheet);
+  appRoot.querySelectorAll('[data-member-chip]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = state.members.find((i) => i.id === btn.dataset.memberChip);
+      if (m) openMemberDetailSheet(m);
+    });
+  });
+
+  // News bindings
+  appRoot.querySelectorAll('[data-news-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => { state.newsFilter = btn.dataset.newsFilter; render(); });
+  });
+  appRoot.querySelector('#add-news-fab')?.addEventListener('click', openAddNewsSheet);
+  appRoot.querySelectorAll('[data-del-news]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const ok = await confirmDialog({ title: 'حذف الخبر', message: 'هل أنت متأكد من حذف هذا الخبر؟', confirmLabel: 'حذف', danger: true });
+      if (ok) {
+        await deleteNews(state.activeTree.id, btn.dataset.delNews);
+        showToast('تم حذف الخبر', 'success');
+      }
+    });
+  });
+
+  // Trees bindings
+  appRoot.querySelector('#btn-new-tree')?.addEventListener('click', openCreateTreeSheet);
+  appRoot.querySelector('#btn-join-tree')?.addEventListener('click', openJoinTreeSheet);
+  appRoot.querySelectorAll('[data-select-tree]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectActiveTree(btn.dataset.selectTree);
+      updateUserProfile(state.user.uid, { defaultTreeId: btn.dataset.selectTree }).catch(() => {});
+      state.treeViewerOpen = true;
+      render();
+    });
+  });
+  appRoot.querySelectorAll('[data-manage-tree]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectActiveTree(btn.dataset.manageTree);
+      openManageSheet();
+    });
+  });
+  appRoot.querySelectorAll('[data-del-tree]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const t = state.trees.find((x) => x.id === btn.dataset.delTree);
+      const ok = await confirmDialog({
+        title: 'حذف الشجرة',
+        message: `سيتم حذف "${t?.name || ''}" نهائيا. هل تريد المتابعة؟`,
+        confirmLabel: 'حذف نهائي',
+        danger: true,
+      });
+      if (ok && t) {
+        await deleteTree(t.id);
+        showToast('تم حذف الشجرة', 'success');
+      }
+    });
+  });
+
+  // Settings bindings
+  appRoot.querySelector('#btn-edit-profile')?.addEventListener('click', openEditProfileSheet);
+  appRoot.querySelector('#toggle-theme')?.addEventListener('click', () => {
+    applyTheme(getSavedTheme() === 'dark' ? 'light' : 'dark');
+    render();
+  });
+  appRoot.querySelector('#toggle-calendar')?.addEventListener('click', async () => {
+    const next = state.profile?.calendarType === 'hijri' ? 'gregorian' : 'hijri';
+    await updateUserProfile(state.user.uid, { calendarType: next });
+    showToast(next === 'hijri' ? 'تم التبديل للتقويم الهجري' : 'تم التبديل للتقويم الميلادي');
+  });
+  appRoot.querySelector('#settings-export-json')?.addEventListener('click', async () => {
+    exportTreeAsJson(state.activeTree, state.members, state.news);
+    if (canEditRole(state.role)) backupTreeTimestamp(state.activeTree.id).catch(() => {});
+    showToast('تم تنزيل النسخة الاحتياطية', 'success');
+  });
+  appRoot.querySelector('#settings-manage-members')?.addEventListener('click', openManageSheet);
+  appRoot.querySelector('#btn-change-fb-config')?.addEventListener('click', () => {
+    clearLocalFirebaseConfig();
+    state.phase = 'setup';
+    render();
+  });
+  appRoot.querySelector('#btn-signout')?.addEventListener('click', async () => {
+    const ok = await confirmDialog({ title: 'تسجيل الخروج', message: 'هل تريد تسجيل الخروج من حسابك؟', confirmLabel: 'خروج', danger: true });
+    if (ok) await signOutUser();
+  });
+}
+
+/* ---------- Sheets & Dialogs ---------- */
+
+function openStatsSheet() {
+  openSheet({ title: 'إحصاءات الشجرة', bodyHtml: statsSheetHtml(state.members) });
+}
+
+function openRelationSheet() {
+  if (state.members.length < 2) return showToast('أضف فردين على الأقل لحساب القرابة');
+  openSheet({
+    title: 'حساب صلة القرابة',
+    bodyHtml: '<div id="rel-mount"></div>',
+    onMount: (el) => mountRelationshipFinder(el.querySelector('#rel-mount'), state.members),
+  });
+}
+
+function openCreateTreeSheet() {
+  openSheet({
+    title: 'إنشاء شجرة جديدة',
+    bodyHtml: `
+      <div class="field"><label>اسم الشجرة / العائلة</label><input id="ct-name" placeholder="مثال: عائلة آل محمد" /></div>
+      <div class="field"><label>وصف مختصر (اختياري)</label><input id="ct-desc" placeholder="نبذة عن العائلة" /></div>
+      <div class="field-row">
+        <div class="field"><label>اسم أول فرد (أنت أو الجد)</label><input id="ct-root" value="${escapeHtml(state.profile?.displayName || '')}" /></div>
+        <div class="field"><label>الجنس</label><select id="ct-gender"><option value="MALE">ذكر</option><option value="FEMALE">أنثى</option></select></div>
+      </div>
+      <button class="btn-primary" id="ct-save">إنشاء الشجرة</button>
+    `,
+    onMount: (el) => {
+      el.querySelector('#ct-save').addEventListener('click', async (e) => {
+        const name = el.querySelector('#ct-name').value.trim();
+        if (!name) return showToast('أدخل اسم الشجرة', 'error');
+        e.currentTarget.disabled = true;
+        try {
+          const id = await createTree({
+            uid: state.user.uid,
+            displayName: state.profile?.displayName,
+            email: state.user.email,
+            name,
+            description: el.querySelector('#ct-desc').value,
+            rootName: el.querySelector('#ct-root').value,
+            rootGender: el.querySelector('#ct-gender').value,
+          });
+          selectActiveTree(id);
+          closeModal();
+          showToast('تم إنشاء الشجرة بنجاح', 'success');
+        } catch (err) {
+          e.currentTarget.disabled = false;
+          showToast(err?.message || 'تعذر إنشاء الشجرة', 'error');
+        }
+      });
+    },
+  });
+}
+
+function openJoinTreeSheet() {
+  openSheet({
+    title: 'الانضمام برمز دعوة',
+    bodyHtml: `
+      <div class="field"><label>رمز الدعوة</label><input id="jt-code" dir="ltr" placeholder="SHJ-XXXXXX" /></div>
+      <button class="btn-primary" id="jt-join">انضمام إلى الشجرة</button>
+    `,
+    onMount: (el) => {
+      el.querySelector('#jt-join').addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        try {
+          const treeId = await joinTreeByInvite({
+            codeRaw: el.querySelector('#jt-code').value,
+            user: state.user,
+            displayName: state.profile?.displayName,
+          });
+          selectActiveTree(treeId);
+          closeModal();
+          showToast('تم الانضمام للشجرة بنجاح', 'success');
+        } catch (err) {
+          e.currentTarget.disabled = false;
+          showToast(err?.message || 'تعذر الانضمام', 'error');
+        }
+      });
+    },
+  });
+}
+
+function openMemberDetailSheet(member) {
+  const canEdit = canEditRole(state.role);
+  const father = state.members.find((m) => m.id === member.fatherId);
+  const mother = state.members.find((m) => m.id === member.motherId);
+  const spouses = (member.spouseIds || []).map((id) => state.members.find((m) => m.id === id)).filter(Boolean);
+  const children = state.members.filter((m) => m.fatherId === member.id || m.motherId === member.id);
+
+  openSheet({
+    title: member.name,
+    bodyHtml: `
+      <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;">
+        ${avatarHtml(member, 'lg')}
+        <div>
+          <h3 style="margin:0;font-size:19px;">${escapeHtml(member.fullName || member.name)}</h3>
+          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+            <span class="pill-badge navy">الجيل ${Number(member.generation || 0) + 1}</span>
+            <span class="pill-badge ${member.alive === false ? 'red' : 'green'}">${member.alive === false ? 'متوفى' : 'على قيد الحياة'}</span>
+            ${member.branchName ? `<span class="pill-badge">${escapeHtml(member.branchName)}</span>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="card flat" style="margin-bottom:12px;font-size:14px;line-height:1.9;">
+        ${member.birthDate ? `<div><strong>الميلاد:</strong> ${escapeHtml(member.birthDate)}</div>` : ''}
+        ${member.deathDate ? `<div><strong>الوفاة:</strong> ${escapeHtml(member.deathDate)}</div>` : ''}
+        ${member.birthCity ? `<div><strong>المدينة:</strong> ${escapeHtml(member.birthCity)}</div>` : ''}
+        ${member.phone ? `<div><strong>الجوال:</strong> <span dir="ltr">${escapeHtml(member.phone)}</span></div>` : ''}
+        ${father ? `<div><strong>الأب:</strong> ${escapeHtml(father.name)}</div>` : ''}
+        ${mother ? `<div><strong>الأم:</strong> ${escapeHtml(mother.name)}</div>` : ''}
+        ${spouses.length ? `<div><strong>الأزواج:</strong> ${spouses.map((s) => escapeHtml(s.name)).join('، ')}</div>` : ''}
+        ${children.length ? `<div><strong>الأبناء (${children.length}):</strong> ${children.map((c) => escapeHtml(c.name)).join('، ')}</div>` : ''}
+        ${member.notes ? `<div style="margin-top:6px;"><strong>ملاحظات:</strong> ${escapeHtml(member.notes)}</div>` : ''}
+      </div>
+      ${canEdit ? `
+        <div class="quick-grid" style="margin-bottom:10px;">
+          <button class="btn-primary" id="md-add-child">${icon('plus', 18)} إضافة ابن/ابنة</button>
+          <button class="btn-outline" id="md-add-spouse">${icon('plus', 18)} إضافة زوج/زوجة</button>
+          ${!father ? `<button class="btn-outline" id="md-add-father">${icon('plus', 16)} إضافة أب</button>` : ''}
+          ${!mother ? `<button class="btn-outline" id="md-add-mother">${icon('plus', 16)} إضافة أم</button>` : ''}
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <button class="btn-soft" id="md-edit">${icon('edit', 16)} تعديل البيانات</button>
+          <button class="btn-danger" id="md-delete">${icon('trash', 16)} حذف الفرد</button>
+        </div>
+      ` : ''}
+    `,
+    onMount: (el) => {
+      if (!canEdit) return;
+      el.querySelector('#md-add-child')?.addEventListener('click', () => openAddMemberSheet({ parentMember: member }));
+      el.querySelector('#md-add-spouse')?.addEventListener('click', () => openAddMemberSheet({ spouseOf: member }));
+      el.querySelector('#md-add-father')?.addEventListener('click', () => openAddMemberSheet({ asFatherOf: member }));
+      el.querySelector('#md-add-mother')?.addEventListener('click', () => openAddMemberSheet({ asMotherOf: member }));
+      el.querySelector('#md-edit')?.addEventListener('click', () => openAddMemberSheet({ editing: member }));
+      el.querySelector('#md-delete')?.addEventListener('click', async () => {
+        const ok = await confirmDialog({ title: 'حذف فرد', message: `هل أنت متأكد من حذف ${member.name}؟`, confirmLabel: 'حذف', danger: true });
+        if (ok) {
+          await deleteMember(state.activeTree.id, actorInfo(), member, state.members);
+          closeModal();
+          showToast('تم حذف الفرد', 'success');
+        }
+      });
+    },
+  });
+}
+
+function openAddMemberSheet({ editing = null, parentMember = null, spouseOf = null, asFatherOf = null, asMotherOf = null }) {
+  const defaultGender = asFatherOf ? 'MALE' : asMotherOf ? 'FEMALE'
+    : spouseOf ? (spouseOf.gender === 'MALE' ? 'FEMALE' : 'MALE')
+    : (editing?.gender || 'MALE');
+  const title = editing ? `تعديل ${editing.name}`
+    : parentMember ? `إضافة ابن/ابنة لـ ${parentMember.name}`
+    : spouseOf ? `إضافة زوج/زوجة لـ ${spouseOf.name}`
+    : asFatherOf ? `إضافة والد ${asFatherOf.name}`
+    : asMotherOf ? `إضافة والدة ${asMotherOf.name}`
+    : 'إضافة فرد جديد';
+
+  openSheet({
+    title,
+    bodyHtml: `
+      <div class="field-row">
+        <div class="field"><label>الاسم الأول</label><input id="mf-name" value="${escapeHtml(editing?.name || '')}" /></div>
+        <div class="field"><label>الجنس</label><select id="mf-gender">
+          <option value="MALE" ${defaultGender === 'MALE' ? 'selected' : ''}>ذكر</option>
+          <option value="FEMALE" ${defaultGender === 'FEMALE' ? 'selected' : ''}>أنثى</option>
+        </select></div>
+      </div>
+      <div class="field"><label>الاسم الكامل (اختياري)</label><input id="mf-full" value="${escapeHtml(editing?.fullName || '')}" /></div>
+      <div class="field-row">
+        <div class="field"><label>الحالة</label><select id="mf-alive">
+          <option value="true" ${editing?.alive !== false ? 'selected' : ''}>على قيد الحياة</option>
+          <option value="false" ${editing?.alive === false ? 'selected' : ''}>متوفى</option>
+        </select></div>
+        <div class="field"><label>الفرع (اختياري)</label><input id="mf-branch" value="${escapeHtml(editing?.branchName || '')}" /></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>تاريخ الميلاد</label><input id="mf-birth" placeholder="مثال: 1990" value="${escapeHtml(editing?.birthDate || '')}" /></div>
+        <div class="field"><label>تاريخ الوفاة</label><input id="mf-death" value="${escapeHtml(editing?.deathDate || '')}" /></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>مدينة الميلاد</label><input id="mf-city" value="${escapeHtml(editing?.birthCity || '')}" /></div>
+        <div class="field"><label>الجوال</label><input id="mf-phone" dir="ltr" value="${escapeHtml(editing?.phone || '')}" /></div>
+      </div>
+      <div class="field"><label>ترتيب الميلاد (يدوي اختياري)</label><input id="mf-order" type="number" value="${Number(editing?.sortOrder || 0)}" /></div>
+      <div class="field"><label>ملاحظات / سيرة</label><textarea id="mf-notes">${escapeHtml(editing?.notes || '')}</textarea></div>
+      <button class="btn-primary" id="mf-save">${editing ? 'حفظ التعديلات' : 'إضافة الفرد'}</button>
+    `,
+    onMount: (el) => {
+      el.querySelector('#mf-save').addEventListener('click', async (e) => {
+        const name = el.querySelector('#mf-name').value.trim();
+        if (!name) return showToast('أدخل الاسم الأول', 'error');
+        e.currentTarget.disabled = true;
+        const fields = {
+          name,
+          fullName: el.querySelector('#mf-full').value,
+          gender: el.querySelector('#mf-gender').value,
+          alive: el.querySelector('#mf-alive').value === 'true',
+          branchName: el.querySelector('#mf-branch').value,
+          birthDate: el.querySelector('#mf-birth').value,
+          deathDate: el.querySelector('#mf-death').value,
+          birthCity: el.querySelector('#mf-city').value,
+          phone: el.querySelector('#mf-phone').value,
+          sortOrder: Number(el.querySelector('#mf-order').value || 0),
+          notes: el.querySelector('#mf-notes').value,
+        };
+        try {
+          if (editing) {
+            await updateMember(state.activeTree.id, actorInfo(), editing.id, fields, editing);
+            showToast('تم حفظ التعديلات', 'success');
+          } else {
+            let gen = 0;
+            if (parentMember) {
+              gen = Number(parentMember.generation || 0) + 1;
+              if (parentMember.gender === 'MALE') fields.fatherId = parentMember.id;
+              else fields.motherId = parentMember.id;
+              const spId = (parentMember.spouseIds || [])[0];
+              if (spId) {
+                if (parentMember.gender === 'MALE') fields.motherId = spId;
+                else fields.fatherId = spId;
+              }
+            } else if (spouseOf) {
+              gen = Number(spouseOf.generation || 0);
+              fields.spouseIds = [spouseOf.id];
+              fields.linkSpouseId = spouseOf.id;
+            } else if (asFatherOf) {
+              gen = Math.max(0, Number(asFatherOf.generation || 0) - 1);
+              fields.asFatherOfId = asFatherOf.id;
+            } else if (asMotherOf) {
+              gen = Math.max(0, Number(asMotherOf.generation || 0) - 1);
+              fields.asMotherOfId = asMotherOf.id;
+            }
+            fields.generation = gen;
+            await addMember(state.activeTree.id, actorInfo(), fields, state.members);
+            showToast('تمت إضافة الفرد', 'success');
+          }
+          closeModal();
+        } catch (err) {
+          e.currentTarget.disabled = false;
+          showToast(err?.message || 'تعذر الحفظ', 'error');
+        }
+      });
+    },
+  });
+}
+
+function openAddNewsSheet() {
+  let photoBase64 = '';
+  const catOpts = Object.entries(NEWS_CATEGORIES)
+    .map(([k, v]) => `<option value="${k}">${escapeHtml(v.label)}</option>`).join('');
+  openSheet({
+    title: 'نشر خبر عائلي جديد',
+    bodyHtml: `
+      <div class="field"><label>التصنيف</label><select id="nw-cat">${catOpts}</select></div>
+      <div class="field"><label>عنوان الخبر</label><input id="nw-title" placeholder="مثال: بارك الله للمولود الجديد" /></div>
+      <div class="field"><label>التفاصيل</label><textarea id="nw-body" placeholder="اكتب تفاصيل الخبر أو الدعوة..."></textarea></div>
+      <div class="field-row">
+        <div class="field"><label>اسم الفرد (اختياري)</label><input id="nw-member" /></div>
+        <div class="field"><label>التاريخ (اختياري)</label><input id="nw-date" /></div>
+      </div>
+      <div class="field"><label>رابط الموقع (اختياري)</label><input id="nw-loc" dir="ltr" placeholder="https://maps.google.com/..." /></div>
+      <div class="field"><label>صورة مرفقة (اختياري)</label><input type="file" accept="image/*" id="nw-photo" /></div>
+      <button class="btn-primary" id="nw-save">نشر الخبر</button>
+    `,
+    onMount: (el) => {
+      el.querySelector('#nw-photo').addEventListener('change', async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        try {
+          photoBase64 = await compressImageToBase64(f);
+          showToast('تم إرفاق الصورة', 'success');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+      el.querySelector('#nw-save').addEventListener('click', async (e) => {
+        const title = el.querySelector('#nw-title').value.trim();
+        if (!title) return showToast('أدخل عنوان الخبر', 'error');
+        e.currentTarget.disabled = true;
+        try {
+          await createNews(state.activeTree.id, actorInfo(), {
+            category: el.querySelector('#nw-cat').value,
+            title,
+            body: el.querySelector('#nw-body').value,
+            memberName: el.querySelector('#nw-member').value,
+            eventDate: el.querySelector('#nw-date').value,
+            locationUrl: el.querySelector('#nw-loc').value,
+            photoBase64,
+          });
+          closeModal();
+          showToast('تم نشر الخبر بنجاح', 'success');
+        } catch (err) {
+          e.currentTarget.disabled = false;
+          showToast(err?.message || 'تعذر النشر', 'error');
+        }
+      });
+    },
+  });
+}
+
+function openEditProfileSheet() {
+  const p = state.profile || {};
+  openSheet({
+    title: 'تعديل الملف الشخصي',
+    bodyHtml: `
+      <div class="field"><label>الاسم المعروض</label><input id="pf-name" value="${escapeHtml(p.displayName || '')}" /></div>
+      <div class="field"><label>رقم الجوال</label><input id="pf-phone" dir="ltr" value="${escapeHtml(p.phone || '')}" /></div>
+      <div class="field-row">
+        <div class="field"><label>تاريخ الميلاد</label><input id="pf-birth" value="${escapeHtml(p.birthDate || '')}" /></div>
+        <div class="field"><label>مدينة الميلاد</label><input id="pf-city" value="${escapeHtml(p.birthCity || '')}" /></div>
+      </div>
+      <button class="btn-primary" id="pf-save">حفظ التغييرات</button>
+    `,
+    onMount: (el) => {
+      el.querySelector('#pf-save').addEventListener('click', async (e) => {
+        const name = el.querySelector('#pf-name').value.trim();
+        if (!name) return showToast('الاسم مطلوب', 'error');
+        e.currentTarget.disabled = true;
+        try {
+          await updateUserProfile(state.user.uid, {
+            displayName: name,
+            phone: el.querySelector('#pf-phone').value.trim(),
+            birthDate: el.querySelector('#pf-birth').value.trim(),
+            birthCity: el.querySelector('#pf-city').value.trim(),
+          });
+          closeModal();
+          showToast('تم تحديث ملفك', 'success');
+        } catch (err) {
+          e.currentTarget.disabled = false;
+          showToast(err?.message || 'تعذر الحفظ', 'error');
+        }
+      });
+    },
+  });
+}
+
+function openManageSheet() {
+  if (!state.activeTree) return;
+  openSheet({
+    title: 'المشاركون والدعوات',
+    bodyHtml: renderManageSheetHtml(state),
+    onMount: (el) => {
+      bindCopyButtons(el);
+      el.querySelector('#btn-create-invite')?.addEventListener('click', async () => {
+        const role = el.querySelector('#inv-role').value;
+        const targetId = el.querySelector('#inv-target').value;
+        const targetMember = state.members.find((m) => m.id === targetId) || null;
+        await createInvite({ tree: state.activeTree, ownerUid: state.user.uid, role, targetMember });
+        showToast('تم إنشاء رمز الدعوة', 'success');
+        setTimeout(() => openManageSheet(), 180);
+      });
+      el.querySelectorAll('[data-del-invite]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await deleteInvite(btn.dataset.delInvite);
+          showToast('تم حذف الدعوة');
+          setTimeout(() => openManageSheet(), 180);
+        });
+      });
+      el.querySelectorAll('[data-toggle-role]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const c = state.collaborators.find((x) => x.userId === btn.dataset.toggleRole);
+          if (!c) return;
+          const next = c.role === 'editor' ? 'viewer' : 'editor';
+          await updateCollaboratorRole(state.activeTree, c, next, actorInfo());
+          showToast('تم تحديث الصلاحية', 'success');
+          setTimeout(() => openManageSheet(), 180);
+        });
+      });
+      el.querySelectorAll('[data-remove-collab]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const c = state.collaborators.find((x) => x.userId === btn.dataset.removeCollab);
+          if (!c) return;
+          await removeCollaborator(state.activeTree, c);
+          showToast('تمت إزالة المشارك');
+          setTimeout(() => openManageSheet(), 180);
+        });
+      });
+      el.querySelectorAll('[data-undo-change]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const ch = state.changes.find((x) => x.id === btn.dataset.undoChange);
+          if (ch) {
+            await undoChange(state.activeTree.id, ch);
+            showToast('تم التراجع عن التعديل', 'success');
+            setTimeout(() => openManageSheet(), 180);
+          }
+        });
+      });
+    },
+  });
+}
+
+bootstrap();
