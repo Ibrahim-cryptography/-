@@ -1,9 +1,9 @@
 import {
   NEWS_CATEGORIES, ROLE_META, canEditRole, escapeHtml, formatRelativeDate,
   getTreeRole, isIosSafari, isStandaloneMode, getSavedTheme,
-} from './config.js?v=11';
-import { computeStats, findRelationship } from './tree-engine.js?v=11';
-import { icon, avatarHtml, copyToClipboard } from './ui-components.js?v=11';
+} from './config.js?v=12';
+import { computeStats, findRelationship } from './tree-engine.js?v=12';
+import { icon, avatarHtml, copyToClipboard } from './ui-components.js?v=12';
 
 export function renderNewsView(state) {
   const canEdit = canEditRole(state.role);
@@ -12,12 +12,21 @@ export function renderNewsView(state) {
     ? state.news
     : state.news.filter((n) => n.category === filter);
 
+  const treeInitial = state.activeTree
+    ? state.activeTree.name.replace(/^آل\s+/, '').trim().slice(0, 1) || 'ش'
+    : 'ش';
+
+  const treeBadgeChip = state.activeTree
+    ? `<span class="news-tree-chip"><span class="sq">${escapeHtml(treeInitial)}</span><span>${escapeHtml(state.activeTree.name)}</span></span>`
+    : '';
+
   const filterChips = [
-    ['ALL', 'الكل'],
-    ...Object.entries(NEWS_CATEGORIES).map(([k, v]) => [k, v.short]),
-  ].map(([k, label]) => `
-    <button class="chip ${filter === k ? 'active' : ''}" data-news-filter="${k}">${escapeHtml(label)}</button>
-  `).join('');
+    `<button class="chip ${filter === 'ALL' ? 'active' : ''}" data-news-filter="ALL">الكل</button>`,
+    treeBadgeChip,
+    ...Object.entries(NEWS_CATEGORIES).map(([k, v]) => `
+      <button class="chip ${filter === k ? 'active' : ''}" data-news-filter="${k}">${escapeHtml(v.short)}</button>
+    `),
+  ].join('');
 
   const itemsHtml = filtered.length
     ? filtered.map((post) => {
@@ -42,80 +51,131 @@ export function renderNewsView(state) {
         </article>
       `;
     }).join('')
-    : `<div class="card empty-state">
-        ${icon('news', 36)}
-        <h3>لا توجد أخبار بعد</h3>
-        <p>${canEdit ? 'شارك أول مناسبة أو خبر مع أفراد عائلتك.' : 'ستظهر أخبار ومناسبات العائلة هنا فور نشرها.'}</p>
+    : `<div class="news-empty-wrap">
+        <div class="news-empty-ring">
+          <span class="accent-dot"></span>
+          <div class="inner-circle">${icon('news', 38)}</div>
+        </div>
+        <h3>${state.activeTree ? 'لا أخبار حتى الآن' : 'أنشئ شجرة أولا'}</h3>
+        <p>ستظهر هنا أخبار العائلة، مثل خبر وفاة أو زواج أو مولود أو تخرج.</p>
+        ${state.activeTree && canEdit
+          ? `<button class="btn-primary" id="news-post-first" style="width:auto;padding:0 26px;margin-top:8px;">${icon('plus', 18)} انشر أول خبر</button>
+             <small class="muted">يصل الخبر إلى جميع أعضاء الشجرة.</small>`
+          : (state.activeTree ? '<small class="muted">صلاحيتك مشاهد فقط — يمكن للمالك والمشرفين نشر الأخبار.</small>' : '')}
        </div>`;
 
   return `
     <div class="page-wrap">
-      <div class="navy-backdrop compact"></div>
       <div class="page-content">
-        <div class="top-header">
+        <div class="plain-header">
           <div>
             <h1>أخبار العائلة</h1>
-            <div class="subtitle">${escapeHtml(state.activeTree?.name || 'اختر شجرة لعرض أخبارها')}</div>
+            <div class="subtitle">${state.activeTree ? `آخر أخبار ${escapeHtml(state.activeTree.name)}` : 'آخر أخبار عائلتك'}</div>
           </div>
+          ${state.activeTree && state.news.length && canEdit
+            ? `<button class="gold-circle-btn" id="add-news-fab" aria-label="نشر خبر">${icon('plus', 22)}</button>`
+            : ''}
         </div>
-        ${state.activeTree ? `<div class="chips-row">${filterChips}</div>${itemsHtml}` : `
-          <div class="card empty-state">
-            <h3>لم تختر شجرة بعد</h3>
-            <p>أنشئ شجرة أو انضم برمز دعوة من تبويب أشجاري.</p>
-          </div>`}
+        <div class="chips-row">${filterChips}</div>
+        ${itemsHtml}
       </div>
-      ${state.activeTree && canEdit ? `<button class="fab" id="add-news-fab">${icon('plus', 20)} خبر جديد</button>` : ''}
     </div>
   `;
 }
 
 export function renderTreesView(state) {
-  const rows = state.trees.length
-    ? state.trees.map((t) => {
-      const roleKey = getTreeRole(t, state.user?.uid);
-      const roleMeta = ROLE_META[roleKey] || ROLE_META.viewer;
-      const active = t.id === state.activeTree?.id;
+  const filter = state.treesFilter || 'all';
+  const uid = state.user?.uid;
+  const filtered = state.trees.filter((t) => {
+    if (filter === 'owned') return t.ownerId === uid;
+    if (filter === 'joined') return t.ownerId !== uid;
+    return true;
+  });
+
+  const rows = filtered.length
+    ? filtered.map((t) => {
+      const isOwner = t.ownerId === uid;
+      const count = Number(t.memberCount || 0);
+      const gens = Number(t.generationCount || 0);
+      const contrib = Math.max(1, (t.memberUids || []).length);
+      const shownAvs = Math.min(3, Math.max(1, count));
       return `
-        <div class="card" style="${active ? 'border-color:var(--gold-light);border-width:2px;' : ''}">
-          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
-            <div style="min-width:0;flex:1;">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
-                <span class="pill-badge">${escapeHtml(roleMeta.label)}</span>
-                ${active ? '<span class="pill-badge green">الشجرة النشطة</span>' : ''}
-              </div>
-              <h3 style="margin:4px 0;font-size:18px;">${escapeHtml(t.name)}</h3>
-              <p class="muted" style="margin:0;">${Number(t.memberCount || 0)} فرد • ${Number(t.generationCount || 0)} أجيال</p>
+        <div class="featured-tree-card" data-open-tree-card="${escapeHtml(t.id)}">
+          <div style="position:relative;z-index:1;">
+            <div class="hero-label-row" style="margin-bottom:4px;">
+              <span class="gold-dot"></span>
+              <span>${isOwner ? 'شجرتك' : 'شجرة مشتركة'}</span>
             </div>
-            ${roleKey === 'owner' ? `<button class="icon-btn stone" data-del-tree="${escapeHtml(t.id)}" aria-label="حذف الشجرة">${icon('trash', 18)}</button>` : ''}
+            <h3 style="margin:0;font-size:23px;font-weight:800;">${escapeHtml(t.name)}</h3>
+            <div style="font-size:12px;color:rgba(255,255,255,0.72);margin-top:2px;">آخر تحديث ${escapeHtml(formatRelativeDate(t.updatedAt, state.profile?.calendarType))}</div>
           </div>
-          <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
-            <button class="btn-navy" style="flex:1;min-height:44px;" data-select-tree="${escapeHtml(t.id)}">${icon('tree', 18)} عرض الشجرة</button>
-            <button class="btn-outline" style="min-height:44px;" data-manage-tree="${escapeHtml(t.id)}">${icon('group', 18)} الأعضاء</button>
+          <div class="ft-kpis" style="position:relative;z-index:1;">
+            <div class="ft-kpi"><strong>${count}</strong><span>أفراد</span></div>
+            <div class="ft-kpi"><strong>${gens}</strong><span>أجيال</span></div>
+            <div class="ft-kpi"><strong>${contrib}</strong><span>مساهمون</span></div>
+          </div>
+          <button class="ft-stats-row" style="position:relative;z-index:1;" data-stats-tree="${escapeHtml(t.id)}">
+            <div class="ft-stats-ic">${icon('stats', 20)}</div>
+            <div class="meta">
+              <strong>إحصاءات الشجرة</strong>
+              <small>${count} أفراد • ${gens} أجيال</small>
+            </div>
+            ${icon('chevronLeft', 20)}
+          </button>
+          <div class="ft-bottom" style="position:relative;z-index:1;">
+            <div class="ft-avatars">
+              ${Array.from({ length: shownAvs }).map(() => `<span class="ft-av-dot">${icon('group', 14)}</span>`).join('')}
+              ${count > 3 ? `<span class="ft-av-dot">+${count - 3}</span>` : ''}
+            </div>
+            <button class="hero-open-pill" data-select-tree="${escapeHtml(t.id)}">فتح الشجرة ${icon('chevronLeft', 18)}</button>
           </div>
         </div>
       `;
     }).join('')
     : `<div class="card empty-state">
-        ${icon('tree', 40)}
-        <h3>لا توجد أشجار عائلة بعد</h3>
-        <p>أنشئ شجرة جديدة لعائلتك أو انضم باستخدام رمز دعوة.</p>
+        <h3>${filter === 'joined' ? 'لم تنضم إلى أي شجرة مشتركة بعد' : 'لا توجد أشجار هنا بعد'}</h3>
+        <p>أنشئ شجرتك الأولى أو أدخل رمز دعوة من أحد أفراد عائلتك.</p>
+        <div style="display:flex;gap:10px;margin-top:6px;">
+          <button class="btn-navy" style="width:auto;padding:0 18px;min-height:44px;" id="btn-empty-new-tree">إنشاء شجرة</button>
+          <button class="btn-soft" id="btn-empty-join-tree">إدخال رمز دعوة</button>
+        </div>
        </div>`;
 
   return `
     <div class="page-wrap">
-      <div class="navy-backdrop compact"></div>
       <div class="page-content">
-        <div class="top-header">
+        <div class="plain-header">
           <div>
             <h1>أشجاري</h1>
-            <div class="subtitle">${state.trees.length} شجرة متاحة</div>
+            <div class="subtitle">${state.trees.length} شجرة</div>
+          </div>
+          <button class="navy-sq-btn" id="btn-new-tree" aria-label="إنشاء شجرة جديدة">${icon('plus', 24)}</button>
+        </div>
+
+        <div class="seg-tabs">
+          <button class="seg-tab ${filter === 'all' ? 'active' : ''}" data-tree-filter="all">الكل</button>
+          <button class="seg-tab ${filter === 'owned' ? 'active' : ''}" data-tree-filter="owned">أملكها</button>
+          <button class="seg-tab ${filter === 'joined' ? 'active' : ''}" data-tree-filter="joined">انضمت إليها</button>
+        </div>
+
+        <div class="list-stack">${rows}</div>
+
+        <div class="sand-banner">
+          <div class="sand-banner-ic">${icon('tree', 22)}</div>
+          <div>
+            <strong>سعة مفتوحة لمئات الأفراد</strong>
+            <small>أضف جميع فروع عائلتك والأجيال دون قيود مزعجة مع مزامنة سحابية فورية.</small>
           </div>
         </div>
-        <div class="quick-grid">
-          <button class="btn-primary" id="btn-new-tree">${icon('plus', 18)} شجرة جديدة</button>
-          <button class="btn-outline" id="btn-join-tree">${icon('key', 18)} انضمام بدعوة</button>
-        </div>
-        <div class="list-stack">${rows}</div>
+
+        <button class="settings-group-card" style="padding:14px 16px;display:flex;align-items:center;gap:14px;text-align:right;width:100%;" id="btn-join-tree">
+          <div class="sr-ic" style="width:46px;height:46px;border-radius:14px;background:var(--surface-stone);display:grid;place-items:center;color:var(--navy);flex-shrink:0;">${icon('group', 22)}</div>
+          <div style="flex:1;min-width:0;">
+            <strong style="display:block;font-size:14px;">الانضمام إلى شجرة العائلة</strong>
+            <small class="muted">أدخل رمز الدعوة للانضمام والمساهمة في شجرة قريبك</small>
+          </div>
+          ${icon('chevronLeft', 20)}
+        </button>
       </div>
     </div>
   `;
@@ -123,7 +183,10 @@ export function renderTreesView(state) {
 
 export function renderSettingsView(state) {
   const theme = getSavedTheme();
+  const themeLabel = theme === 'dark' ? 'داكن' : 'فاتح';
   const cal = state.profile?.calendarType === 'hijri' ? 'hijri' : 'gregorian';
+  const calLabel = cal === 'hijri' ? 'هجري' : 'ميلادي';
+  const notifsOn = state.profile?.notificationsEnabled !== false;
   const showIosGuide = isIosSafari() && !isStandaloneMode();
   const lastBackup = state.activeTree?.lastBackupAt
     ? `آخر نسخ سحابي: ${formatRelativeDate(state.activeTree.lastBackupAt, cal)} • اضغط للتحديث`
@@ -131,22 +194,18 @@ export function renderSettingsView(state) {
 
   return `
     <div class="page-wrap">
-      <div class="navy-backdrop compact"></div>
       <div class="page-content">
-        <div class="top-header">
-          <div>
-            <h1>الإعدادات</h1>
-            <div class="subtitle">${escapeHtml(state.user?.email || '')}</div>
-          </div>
+        <div class="plain-header">
+          <div><h1>الإعدادات</h1></div>
         </div>
 
-        <div class="card">
+        <div class="card" style="border-radius:26px;">
           <div style="display:flex;align-items:center;gap:14px;">
             <div class="avatar male lg" style="width:72px;height:72px;font-size:24px;">${escapeHtml((state.profile?.displayName || 'م').slice(0, 1))}</div>
             <div style="flex:1;min-width:0;">
-              <h3 style="margin:0;font-size:19px;font-weight:700;">${escapeHtml(state.profile?.displayName || 'مستخدم شجرة')}</h3>
+              <h3 style="margin:0;font-size:20px;font-weight:700;">${escapeHtml(state.profile?.displayName || 'مستخدم شجرة')}</h3>
               ${state.profile?.englishName ? `<p class="muted" style="margin:2px 0 0;font-size:13px;">${escapeHtml(state.profile.englishName)}</p>` : ''}
-              <p class="muted" style="margin:2px 0 0;font-size:12px;">${escapeHtml(state.profile?.phone || state.user?.email || '')}</p>
+              ${state.profile?.phone ? `<p class="muted" style="margin:2px 0 0;font-size:12px;">${escapeHtml(state.profile.phone)}</p>` : ''}
             </div>
             <button class="icon-btn stone" style="border-radius:14px;width:48px;height:48px;" id="btn-edit-profile" aria-label="تعديل الملف الشخصي">${icon('edit', 20)}</button>
           </div>
@@ -165,63 +224,74 @@ export function renderSettingsView(state) {
             <strong>النسخ الاحتياطي السحابي</strong>
             <small>${escapeHtml(lastBackup)}</small>
           </div>
+          <span style="width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,0.2);display:grid;place-items:center;position:relative;z-index:1;">${icon('chevronLeft', 18)}</span>
         </button>
 
-        <div class="card">
-          <h3 class="card-title" style="margin-bottom:4px;">التفضيلات</h3>
-          <div class="toggle-row">
-            <div>
-              <strong style="font-size:14px;display:block;">الوضع الداكن</strong>
-              <small class="muted">ألوان ليلية مريحة للعين</small>
-            </div>
-            <button class="toggle-btn ${theme === 'dark' ? 'on' : ''}" id="toggle-theme" aria-label="تبديل الوضع الداكن">
-              <span class="toggle-knob"></span>
-            </button>
+        <div class="settings-section-title">النسخ والمشاركة</div>
+        <div class="settings-group-card">
+          <button class="settings-row-btn" id="settings-export-json">
+            <div class="sr-ic">${icon('download', 20)}</div>
+            <div class="meta"><strong>تصدير نسخة احتياطية</strong><small>احفظ نسخة محلية كاملة من شجرتك على جهازك</small></div>
+            ${icon('chevronLeft', 20)}
+          </button>
+          ${state.activeTree ? `
+          <div class="settings-divider"></div>
+          <button class="settings-row-btn" id="settings-manage-members">
+            <div class="sr-ic">${icon('group', 20)}</div>
+            <div class="meta"><strong>دعوة أفراد العائلة ومشاركة الشجرة</strong><small>إدارة رموز الانضمام والمشاركين (${state.collaborators.length})</small></div>
+            ${icon('chevronLeft', 20)}
+          </button>` : ''}
+        </div>
+
+        <div class="settings-section-title">الحساب</div>
+        <div class="settings-group-card">
+          <div class="settings-row-btn">
+            <div class="sr-ic">${icon('cloud', 20)}</div>
+            <div class="meta"><strong>البريد الإلكتروني</strong><small dir="ltr" style="text-align:right;">${escapeHtml(state.user?.email || 'مربوط بحساب جوجل')}</small></div>
           </div>
-          <div class="toggle-row">
-            <div>
-              <strong style="font-size:14px;display:block;">التقويم الهجري</strong>
-              <small class="muted">${cal === 'hijri' ? 'يعرض التواريخ بالهجري' : 'يعرض التواريخ بالميلادي'}</small>
-            </div>
-            <button class="toggle-btn ${cal === 'hijri' ? 'on' : ''}" id="toggle-calendar" aria-label="تبديل التقويم">
+          <div class="settings-divider"></div>
+          <button class="settings-row-btn danger" id="btn-signout">
+            <div class="sr-ic">${icon('logout', 20)}</div>
+            <div class="meta"><strong>تسجيل الخروج</strong><small>يمكنك تسجيل الدخول مجددا لاستعادة كل بياناتك</small></div>
+            ${icon('chevronLeft', 20)}
+          </button>
+        </div>
+
+        <div class="settings-section-title">التفضيلات</div>
+        <div class="settings-group-card">
+          <button class="settings-row-btn" id="toggle-theme">
+            <div class="sr-ic">${icon('settings', 20)}</div>
+            <div class="meta"><strong>المظهر والتقويم</strong><small>العربية • ${themeLabel} • ${calLabel}</small></div>
+            ${icon('chevronLeft', 20)}
+          </button>
+          <div class="settings-divider"></div>
+          <button class="settings-row-btn" id="toggle-calendar">
+            <div class="sr-ic">${icon('history', 20)}</div>
+            <div class="meta"><strong>نوع التقويم</strong><small>${cal === 'hijri' ? 'هجري (اضغط للتبديل إلى ميلادي)' : 'ميلادي (اضغط للتبديل إلى هجري)'}</small></div>
+            ${icon('chevronLeft', 20)}
+          </button>
+          <div class="settings-divider"></div>
+          <div class="settings-row-btn">
+            <div class="sr-ic">${icon('bell', 20)}</div>
+            <div class="meta"><strong>إشعارات العائلة</strong><small>وفيات • مواليد • أعضاء جدد</small></div>
+            <button class="toggle-btn ${notifsOn ? 'on' : ''}" id="toggle-notifs" aria-label="إشعارات العائلة">
               <span class="toggle-knob"></span>
             </button>
           </div>
         </div>
 
+        ${showIosGuide ? `
         <div class="card">
-          <h3 class="card-title" style="margin-bottom:8px;">تثبيت على الآيفون والأندرويد</h3>
-          <p class="muted" style="margin:0;line-height:1.7;">
-            ${showIosGuide
-              ? 'أنت تتصفح من سفاري على الآيفون. اضغط زر المشاركة بالأسفل ثم اختر "إضافة إلى الشاشة الرئيسية" (Add to Home Screen) ليفتح التطبيق بملء الشاشة مثل أي تطبيق عادي.'
-              : 'على الآيفون: افتح الرابط في سفاري، اضغط زر المشاركة، ثم "إضافة إلى الشاشة الرئيسية". على الأندرويد: اضغط قائمة المتصفح ثم "تثبيت التطبيق".'}
-          </p>
-        </div>
-
-        ${state.activeTree ? `
-        <div class="card">
-          <h3 class="card-title" style="margin-bottom:10px;">إدارة الشجرة النشطة</h3>
-          <div class="list-stack">
-            <button class="row-item" id="settings-export-json">
-              ${icon('download', 20)}
-              <div class="meta"><strong>تصدير نسخة احتياطية</strong><small>تنزيل بيانات الشجرة بصيغة JSON</small></div>
-            </button>
-            <button class="row-item" id="settings-manage-members">
-              ${icon('group', 20)}
-              <div class="meta"><strong>الأعضاء والدعوات وسجل التعديلات</strong><small>${state.collaborators.length} مشارك</small></div>
-            </button>
-          </div>
+          <h3 class="card-title" style="margin-bottom:6px;">تثبيت على الشاشة الرئيسية</h3>
+          <p class="muted" style="margin:0;line-height:1.7;font-size:13px;">اضغط زر المشاركة في سفاري بالأسفل ثم اختر إضافة إلى الشاشة الرئيسية ليفتح التطبيق بملء الشاشة.</p>
         </div>` : ''}
 
-        <div class="card">
-          ${!window.SHAJARA_FIREBASE_CONFIG ? `<button class="btn-outline" id="btn-change-fb-config" style="width:100%;margin-bottom:10px;">${icon('cloud', 18)} إعدادات اتصال فايربيس</button>` : ''}
-          <button class="btn-danger" id="btn-signout" style="width:100%;">${icon('logout', 18)} تسجيل الخروج</button>
-        </div>
+        ${!window.SHAJARA_FIREBASE_CONFIG ? `<button class="btn-outline" id="btn-change-fb-config" style="width:100%;">${icon('cloud', 18)} إعدادات اتصال فايربيس</button>` : ''}
         <div style="display:flex;justify-content:center;gap:16px;padding:6px 0 4px;font-size:12px;">
           <a href="./privacy.html" style="color:var(--text-muted);text-decoration:underline;">سياسة الخصوصية</a>
           <a href="./terms.html" style="color:var(--text-muted);text-decoration:underline;">شروط الاستخدام</a>
         </div>
-        <div style="text-align:center;font-size:11px;color:var(--text-soft);padding-bottom:10px;">النسخة 11</div>
+        <div style="text-align:center;font-size:11px;color:var(--text-soft);padding-bottom:10px;">النسخة 12</div>
       </div>
     </div>
   `;

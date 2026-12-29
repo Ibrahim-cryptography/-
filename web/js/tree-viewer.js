@@ -1,6 +1,6 @@
-import { escapeHtml, canEditRole } from './config.js?v=11';
-import { NODE_WIDTH, NODE_HEIGHT, layoutTree } from './tree-engine.js?v=11';
-import { icon, avatarHtml, showToast } from './ui-components.js?v=11';
+import { escapeHtml, canEditRole } from './config.js?v=12';
+import { NODE_WIDTH, NODE_HEIGHT, layoutTree } from './tree-engine.js?v=12';
+import { icon, avatarHtml, showToast } from './ui-components.js?v=12';
 
 export function exportPosterPng(treeName, layout) {
   const scale = Math.min(2, 3200 / Math.max(layout.width, layout.height, 1));

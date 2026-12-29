@@ -3,7 +3,7 @@ import {
   ROLE_META, canEditRole, escapeHtml, getTreeRole, resolveFirebaseConfig,
   saveLocalFirebaseConfig, clearLocalFirebaseConfig, parseFirebaseConfigInput,
   getSavedTheme, applyTheme, compressImageToBase64, NEWS_CATEGORIES,
-} from './config.js?v=11';
+} from './config.js?v=12';
 import {
   initFirebase, onAuthChanged, finishRedirectSignIn, signInWithGoogle,
   signInWithEmail, signUpWithEmail, resetPasswordEmail,
@@ -12,14 +12,14 @@ import {
   listenOwnerInvites, createTree, deleteTree, addMember, updateMember, deleteMember,
   undoChange, createNews, deleteNews, createInvite, deleteInvite, joinTreeByInvite,
   updateCollaboratorRole, removeCollaborator, exportTreeAsJson, backupTreeTimestamp,
-} from './firebase-api.js?v=11';
-import { computeStats, sortByBirthOrder } from './tree-engine.js?v=11';
-import { icon, avatarHtml, showToast, openSheet, closeModal, confirmDialog } from './ui-components.js?v=11';
-import { mountTreeViewer } from './tree-viewer.js?v=11';
+} from './firebase-api.js?v=12';
+import { computeStats, sortByBirthOrder } from './tree-engine.js?v=12';
+import { icon, avatarHtml, showToast, openSheet, closeModal, confirmDialog } from './ui-components.js?v=12';
+import { mountTreeViewer } from './tree-viewer.js?v=12';
 import {
   renderNewsView, renderTreesView, renderSettingsView, statsSheetHtml,
   mountRelationshipFinder, renderManageSheetHtml, bindCopyButtons,
-} from './views-secondary.js?v=11';
+} from './views-secondary.js?v=12';
 
 // Register service worker with cache-bypass so updates arrive immediately on iOS/Android
 if ('serviceWorker' in navigator) {
@@ -30,7 +30,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=11', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw.js?v=12', { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   });
@@ -54,6 +54,7 @@ const state = {
   invites: [],
   tab: 'home', // 'home' | 'news' | 'trees' | 'settings'
   newsFilter: 'ALL',
+  treesFilter: 'all',
   treeViewerOpen: false,
   dismissCompletion: false,
 };
@@ -210,7 +211,7 @@ function renderSetupScreen() {
         <img class="auth-hero-img" src="./assets/hero.jpg" alt="خلفية تراثية" />
         <div class="auth-hero-scrim"></div>
         <div class="auth-hero-content">
-          <div class="auth-logo-box"><img src="./assets/logo.jpg" alt="شعار شجرة" /></div>
+          <div class="auth-logo-box icon-emblem">${icon('tree', 38)}</div>
           <h1>شجرة</h1>
           <p>إعداد الاتصال السحابي لمرة واحدة لربط نسخة الويب بنفس بيانات تطبيق الأندرويد</p>
         </div>
@@ -414,7 +415,7 @@ function renderAuthScreen() {
         <img class="auth-hero-img" src="./assets/hero.jpg" alt="خلفية تراثية" />
         <div class="auth-hero-scrim"></div>
         <div class="auth-hero-content">
-          <div class="auth-logo-box"><img src="./assets/logo.jpg" alt="شعار شجرة" /></div>
+          <div class="auth-logo-box icon-emblem">${icon('tree', 38)}</div>
           <h1>شجرة</h1>
           <p>احفظ أنساب عائلتك وتاريخها في مكان واحد أنيق وآمن</p>
         </div>
@@ -486,7 +487,7 @@ function renderAuthScreen() {
           <a href="./privacy.html" style="color:var(--text-muted);text-decoration:underline;">سياسة الخصوصية</a>
           <a href="./terms.html" style="color:var(--text-muted);text-decoration:underline;">شروط الاستخدام</a>
         </div>
-        <div style="text-align:center;font-size:11px;color:var(--text-soft);margin-top:2px;">النسخة 11</div>
+        <div style="text-align:center;font-size:11px;color:var(--text-soft);margin-top:2px;">النسخة 12</div>
       </div>
     </div>
   `;
@@ -729,37 +730,6 @@ function renderHomeView() {
       <button class="qa-3-tile" id="home-act-share">${icon('share', 22)}<span>مشاركة</span></button>
       <button class="qa-3-tile" id="home-act-backup">${icon('cloud', 22)}<span>نسخ سحابي</span></button>
     </div>
-    <div class="quick-grid">
-      <button class="quick-tile" id="qa-relation">
-        <div class="qt-icon">${icon('link', 20)}</div>
-        <strong>صلة القرابة</strong>
-        <span>احسب القرابة بين فردين</span>
-      </button>
-      <button class="quick-tile" id="qa-stats">
-        <div class="qt-icon">${icon('stats', 20)}</div>
-        <strong>الإحصاءات</strong>
-        <span>الأجيال والفروع والأحياء</span>
-      </button>
-    </div>
-  ` : '';
-
-  const latestNewsHtml = tree && state.news.length ? `
-    <div class="card">
-      <div class="card-title-row">
-        <h3 class="card-title">آخر الأخبار</h3>
-        <button class="btn-soft" id="home-goto-news" style="min-height:36px;padding:0 12px;">كل الأخبار</button>
-      </div>
-      <div class="list-stack">
-        ${state.news.slice(0, 2).map((n) => `
-          <div class="row-item" style="background:var(--bg);">
-            <div class="meta">
-              <strong>${escapeHtml(n.title)}</strong>
-              <small>${escapeHtml((NEWS_CATEGORIES[n.category]?.label || 'خبر عام') + ' • ' + (n.authorName || ''))}</small>
-            </div>
-          </div>
-        `).join('')}
-      </div>
-    </div>
   ` : '';
 
   return `
@@ -781,7 +751,6 @@ function renderHomeView() {
         ${heroHtml}
         ${completionHtml}
         ${quickActions3Html}
-        ${latestNewsHtml}
       </div>
     </div>
   `;
@@ -798,9 +767,9 @@ function renderBottomNav() {
     <nav class="floating-nav-wrap" aria-label="التنقل الرئيسي">
       <div class="floating-nav">
         ${tabs.map(([id, label, ic]) => `
-          <button class="nav-item ${state.tab === id ? 'active' : ''}" data-tab="${id}">
+          <button class="nav-item ${state.tab === id ? 'active' : ''}" data-tab="${id}" aria-label="${label}">
             ${icon(ic, 22)}
-            <span>${label}</span>
+            <span class="nav-label">${label}</span>
           </button>
         `).join('')}
       </div>
@@ -816,7 +785,7 @@ function renderVerifyEmailScreen() {
         <img class="auth-hero-img" src="./assets/hero.jpg" alt="خلفية تراثية" />
         <div class="auth-hero-scrim"></div>
         <div class="auth-hero-content">
-          <div class="auth-logo-box"><img src="./assets/logo.jpg" alt="شعار شجرة" /></div>
+          <div class="auth-logo-box icon-emblem">${icon('tree', 38)}</div>
           <h1>تأكيد البريد</h1>
           <p>تحقق من بريدك الإلكتروني لتفعيل حسابك والدخول إلى شجرة</p>
         </div>
@@ -943,7 +912,6 @@ function bindMainEvents() {
   appRoot.querySelector('#home-open-tree')?.addEventListener('click', () => { state.treeViewerOpen = true; render(); });
   appRoot.querySelector('#home-search-btn')?.addEventListener('click', () => { state.treeViewerOpen = true; render(); });
   appRoot.querySelector('#home-news-btn')?.addEventListener('click', () => { state.tab = 'news'; render(); });
-  appRoot.querySelector('#home-goto-news')?.addEventListener('click', () => { state.tab = 'news'; render(); });
   appRoot.querySelector('#home-create-tree')?.addEventListener('click', openCreateTreeSheet);
   appRoot.querySelector('#home-join-tree')?.addEventListener('click', openJoinTreeSheet);
   appRoot.querySelector('#home-tile-father')?.addEventListener('click', () => {
@@ -999,14 +967,12 @@ function bindMainEvents() {
       showToast('تم تنزيل نسخة احتياطية', 'success');
     }
   });
-  appRoot.querySelector('#qa-relation')?.addEventListener('click', openRelationSheet);
-  appRoot.querySelector('#qa-stats')?.addEventListener('click', openStatsSheet);
-
   // News bindings
   appRoot.querySelectorAll('[data-news-filter]').forEach((btn) => {
     btn.addEventListener('click', () => { state.newsFilter = btn.dataset.newsFilter; render(); });
   });
   appRoot.querySelector('#add-news-fab')?.addEventListener('click', openAddNewsSheet);
+  appRoot.querySelector('#news-post-first')?.addEventListener('click', openAddNewsSheet);
   appRoot.querySelectorAll('[data-del-news]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const ok = await confirmDialog({ title: 'حذف الخبر', message: 'هل أنت متأكد من حذف هذا الخبر؟', confirmLabel: 'حذف', danger: true });
@@ -1018,14 +984,25 @@ function bindMainEvents() {
   });
 
   // Trees bindings
+  appRoot.querySelectorAll('[data-tree-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => { state.treesFilter = btn.dataset.treeFilter; render(); });
+  });
   appRoot.querySelector('#btn-new-tree')?.addEventListener('click', openCreateTreeSheet);
+  appRoot.querySelector('#btn-empty-new-tree')?.addEventListener('click', openCreateTreeSheet);
   appRoot.querySelector('#btn-join-tree')?.addEventListener('click', openJoinTreeSheet);
+  appRoot.querySelector('#btn-empty-join-tree')?.addEventListener('click', openJoinTreeSheet);
   appRoot.querySelectorAll('[data-select-tree]').forEach((btn) => {
     btn.addEventListener('click', () => {
       selectActiveTree(btn.dataset.selectTree);
       updateUserProfile(state.user.uid, { defaultTreeId: btn.dataset.selectTree }).catch(() => {});
       state.treeViewerOpen = true;
       render();
+    });
+  });
+  appRoot.querySelectorAll('[data-stats-tree]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectActiveTree(btn.dataset.statsTree);
+      openStatsSheet();
     });
   });
   appRoot.querySelectorAll('[data-manage-tree]').forEach((btn) => {
@@ -1071,6 +1048,11 @@ function bindMainEvents() {
     const next = state.profile?.calendarType === 'hijri' ? 'gregorian' : 'hijri';
     await updateUserProfile(state.user.uid, { calendarType: next });
     showToast(next === 'hijri' ? 'تم التبديل للتقويم الهجري' : 'تم التبديل للتقويم الميلادي');
+  });
+  appRoot.querySelector('#toggle-notifs')?.addEventListener('click', async () => {
+    const next = state.profile?.notificationsEnabled === false;
+    await updateUserProfile(state.user.uid, { notificationsEnabled: next });
+    showToast(next ? 'تم تفعيل إشعارات العائلة' : 'تم إيقاف إشعارات العائلة');
   });
   appRoot.querySelector('#settings-export-json')?.addEventListener('click', async () => {
     exportTreeAsJson(state.activeTree, state.members, state.news);

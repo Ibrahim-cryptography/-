@@ -1,4 +1,4 @@
-import { FIRESTORE_DATABASE_ID, generateInviteCode, sanitizeId } from './config.js?v=11';
+import { FIRESTORE_DATABASE_ID, generateInviteCode, sanitizeId } from './config.js?v=12';
 
 const FB_VER = '10.14.1';
 const APP_URL = `https://www.gstatic.com/firebasejs/${FB_VER}/firebase-app.js`;

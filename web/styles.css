@@ -671,32 +671,40 @@ button:disabled {
   max-width: 520px;
   background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 34px;
-  padding: 6px 8px;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  border-radius: 36px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   box-shadow: var(--shadow-nav);
 }
 .nav-item {
-  min-height: 52px;
-  border-radius: 26px;
-  display: flex;
-  flex-direction: column;
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 14px;
+  border-radius: 28px;
+  display: inline-flex;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 6px;
   color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.nav-item.active {
-  background: var(--gold-soft);
-  color: var(--gold);
+  font-size: 13px;
   font-weight: 700;
+  transition: background 0.18s ease, color 0.18s ease, padding 0.18s ease;
 }
-[data-theme="dark"] .nav-item.active { color: var(--gold-light); }
+.nav-item .nav-label { display: none; }
+.nav-item.active {
+  background: var(--navy);
+  color: #FFFFFF;
+  padding: 0 18px;
+}
+.nav-item.active .nav-label { display: inline; }
+[data-theme="dark"] .nav-item.active {
+  background: var(--gold-light);
+  color: var(--navy-deep);
+}
 
 /* News Cards */
 .news-card {
@@ -1492,4 +1500,294 @@ button:disabled {
 .gold-backup-card .meta { flex: 1; min-width: 0; position: relative; z-index: 1; }
 .gold-backup-card .meta strong { display: block; font-size: 16px; font-weight: 700; margin-bottom: 2px; }
 .gold-backup-card .meta small { display: block; font-size: 12px; opacity: 0.9; line-height: 1.5; }
+
+/* Auth Logo Box matching Android AccountTree gold emblem */
+.auth-logo-box.icon-emblem {
+  display: grid;
+  place-items: center;
+  color: var(--gold-light);
+  border: none;
+  background: rgba(5, 25, 43, 0.72);
+}
+
+/* Clean parchment headers for News / MyTrees / Settings (matching Android) */
+.plain-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 2px 4px;
+}
+.plain-header h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+.plain-header .subtitle {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.navy-sq-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 16px;
+  background: var(--navy);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+[data-theme="dark"] .navy-sq-btn { background: var(--gold-light); color: var(--navy-deep); }
+.gold-circle-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+/* Segmented Tabs (MyTrees) */
+.seg-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  background: var(--surface-stone);
+  border-radius: 18px;
+  padding: 4px;
+}
+.seg-tab {
+  min-height: 44px;
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.seg-tab.active {
+  background: var(--surface);
+  color: var(--text-primary);
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(8, 37, 62, 0.08);
+}
+
+/* Android FeaturedTreeCard in MyTrees */
+.featured-tree-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  background: var(--navy);
+  color: #fff;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 12px 28px rgba(5, 25, 43, 0.22);
+}
+.featured-tree-card::before {
+  content: "";
+  position: absolute;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  top: -70px;
+  left: -60px;
+  pointer-events: none;
+}
+.ft-kpis {
+  display: flex;
+  gap: 26px;
+}
+.ft-kpi strong {
+  display: block;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.ft-kpi span {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.72);
+}
+.ft-stats-row {
+  width: 100%;
+  border-radius: 16px;
+  background: rgba(26, 61, 91, 0.86);
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #fff;
+  text-align: right;
+}
+.ft-stats-ic {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.14);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.ft-stats-row .meta { flex: 1; min-width: 0; }
+.ft-stats-row strong { display: block; font-size: 13px; font-weight: 700; }
+.ft-stats-row small { display: block; font-size: 11.5px; color: rgba(255, 255, 255, 0.72); }
+.ft-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ft-avatars {
+  display: flex;
+  align-items: center;
+}
+.ft-av-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--navy-soft);
+  border: 2px solid var(--navy);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  margin-right: -10px;
+}
+.ft-av-dot:first-child { margin-right: 0; }
+
+/* Sandstone capacity card in MyTrees */
+.sand-banner {
+  background: var(--surface-stone);
+  border-radius: 22px;
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.sand-banner-ic {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--gold);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.sand-banner strong { display: block; font-size: 14px; font-weight: 700; color: var(--navy); }
+[data-theme="dark"] .sand-banner strong { color: var(--text-primary); }
+.sand-banner small { display: block; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+
+/* News tree badge chip & circular empty emblem */
+.news-tree-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-stone);
+  color: var(--navy);
+  border-radius: 20px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+[data-theme="dark"] .news-tree-chip { color: var(--text-primary); }
+.news-tree-chip .sq {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 800;
+}
+.news-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 40px 20px;
+  gap: 12px;
+}
+.news-empty-ring {
+  position: relative;
+  width: 152px;
+  height: 152px;
+  border-radius: 50%;
+  border: 1px solid var(--hairline);
+  display: grid;
+  place-items: center;
+  margin-bottom: 6px;
+}
+.news-empty-ring .inner-circle {
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--navy);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 10px 28px rgba(8, 37, 62, 0.12);
+}
+[data-theme="dark"] .news-empty-ring .inner-circle { color: var(--gold-light); }
+.news-empty-ring .accent-dot {
+  position: absolute;
+  top: 18px;
+  left: 22px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--gold);
+}
+.news-empty-wrap h3 { margin: 0; font-size: 20px; font-weight: 700; }
+.news-empty-wrap p { margin: 0; font-size: 14px; color: var(--text-muted); max-width: 300px; line-height: 1.6; }
+
+/* Settings grouped list matching Android SettingsScreen */
+.settings-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 6px 8px 0;
+}
+.settings-group-card {
+  background: var(--surface);
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+}
+.settings-row-btn {
+  width: 100%;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: right;
+  color: var(--text-primary);
+}
+.settings-row-btn .sr-ic {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--surface-stone);
+  display: grid;
+  place-items: center;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+.settings-row-btn.danger .sr-ic { color: var(--error); }
+.settings-row-btn .meta { flex: 1; min-width: 0; }
+.settings-row-btn .meta strong { display: block; font-size: 14px; font-weight: 700; }
+.settings-row-btn .meta small { display: block; font-size: 12px; color: var(--text-muted); }
+.settings-divider {
+  height: 1px;
+  background: var(--hairline);
+  margin: 0 18px;
+}
 
