@@ -1,9 +1,9 @@
 import {
   NEWS_CATEGORIES, ROLE_META, canEditRole, escapeHtml, formatRelativeDate,
   getTreeRole, isIosSafari, isStandaloneMode, getSavedTheme,
-} from './config.js';
-import { computeStats, findRelationship } from './tree-engine.js';
-import { icon, avatarHtml, copyToClipboard } from './ui-components.js';
+} from './config.js?v=11';
+import { computeStats, findRelationship } from './tree-engine.js?v=11';
+import { icon, avatarHtml, copyToClipboard } from './ui-components.js?v=11';
 
 export function renderNewsView(state) {
   const canEdit = canEditRole(state.role);
@@ -217,10 +217,11 @@ export function renderSettingsView(state) {
           ${!window.SHAJARA_FIREBASE_CONFIG ? `<button class="btn-outline" id="btn-change-fb-config" style="width:100%;margin-bottom:10px;">${icon('cloud', 18)} إعدادات اتصال فايربيس</button>` : ''}
           <button class="btn-danger" id="btn-signout" style="width:100%;">${icon('logout', 18)} تسجيل الخروج</button>
         </div>
-        <div style="display:flex;justify-content:center;gap:16px;padding:6px 0 12px;font-size:12px;">
+        <div style="display:flex;justify-content:center;gap:16px;padding:6px 0 4px;font-size:12px;">
           <a href="./privacy.html" style="color:var(--text-muted);text-decoration:underline;">سياسة الخصوصية</a>
           <a href="./terms.html" style="color:var(--text-muted);text-decoration:underline;">شروط الاستخدام</a>
         </div>
+        <div style="text-align:center;font-size:11px;color:var(--text-soft);padding-bottom:10px;">النسخة 11</div>
       </div>
     </div>
   `;

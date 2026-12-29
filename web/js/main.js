@@ -3,7 +3,7 @@ import {
   ROLE_META, canEditRole, escapeHtml, getTreeRole, resolveFirebaseConfig,
   saveLocalFirebaseConfig, clearLocalFirebaseConfig, parseFirebaseConfigInput,
   getSavedTheme, applyTheme, compressImageToBase64, NEWS_CATEGORIES,
-} from './config.js';
+} from './config.js?v=11';
 import {
   initFirebase, onAuthChanged, finishRedirectSignIn, signInWithGoogle,
   signInWithEmail, signUpWithEmail, resetPasswordEmail,
@@ -12,19 +12,27 @@ import {
   listenOwnerInvites, createTree, deleteTree, addMember, updateMember, deleteMember,
   undoChange, createNews, deleteNews, createInvite, deleteInvite, joinTreeByInvite,
   updateCollaboratorRole, removeCollaborator, exportTreeAsJson, backupTreeTimestamp,
-} from './firebase-api.js';
-import { computeStats, sortByBirthOrder } from './tree-engine.js';
-import { icon, avatarHtml, showToast, openSheet, closeModal, confirmDialog } from './ui-components.js';
-import { mountTreeViewer } from './tree-viewer.js';
+} from './firebase-api.js?v=11';
+import { computeStats, sortByBirthOrder } from './tree-engine.js?v=11';
+import { icon, avatarHtml, showToast, openSheet, closeModal, confirmDialog } from './ui-components.js?v=11';
+import { mountTreeViewer } from './tree-viewer.js?v=11';
 import {
   renderNewsView, renderTreesView, renderSettingsView, statsSheetHtml,
   mountRelationshipFinder, renderManageSheetHtml, bindCopyButtons,
-} from './views-secondary.js';
+} from './views-secondary.js?v=11';
 
-// Register service worker for iOS Safari / Android PWA shell caching
+// Register service worker with cache-bypass so updates arrive immediately on iOS/Android
 if ('serviceWorker' in navigator) {
+  let reloadingForSw = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloadingForSw) return;
+    reloadingForSw = true;
+    window.location.reload();
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=11', { updateViaCache: 'none' })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   });
 }
 
@@ -478,6 +486,7 @@ function renderAuthScreen() {
           <a href="./privacy.html" style="color:var(--text-muted);text-decoration:underline;">سياسة الخصوصية</a>
           <a href="./terms.html" style="color:var(--text-muted);text-decoration:underline;">شروط الاستخدام</a>
         </div>
+        <div style="text-align:center;font-size:11px;color:var(--text-soft);margin-top:2px;">النسخة 11</div>
       </div>
     </div>
   `;

@@ -1,4 +1,4 @@
-import { escapeHtml } from './config.js';
+import { escapeHtml } from './config.js?v=11';
 
 // Crisp Material-inspired inline SVG icons
 const PATHS = {
