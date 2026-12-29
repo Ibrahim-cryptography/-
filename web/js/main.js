@@ -5,7 +5,8 @@ import {
   getSavedTheme, applyTheme, compressImageToBase64, NEWS_CATEGORIES,
 } from './config.js';
 import {
-  initFirebase, onAuthChanged, finishRedirectSignIn, signInWithGoogle, signOutUser,
+  initFirebase, onAuthChanged, finishRedirectSignIn, signInWithGoogle,
+  signInWithEmail, signUpWithEmail, resetPasswordEmail, signOutUser,
   ensureUserProfile, updateUserProfile, listenUserProfile, listenTrees, listenTreeData,
   listenOwnerInvites, createTree, deleteTree, addMember, updateMember, deleteMember,
   undoChange, createNews, deleteNews, createInvite, deleteInvite, joinTreeByInvite,
@@ -30,6 +31,7 @@ applyTheme(getSavedTheme());
 
 const state = {
   phase: 'boot', // 'boot' | 'setup' | 'auth' | 'app'
+  authMode: 'login', // 'login' | 'signup'
   user: null,
   profile: null,
   trees: [],
@@ -210,7 +212,31 @@ function renderSetupScreen() {
   });
 }
 
+function mapAuthError(err) {
+  switch (err?.code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
+    case 'auth/email-already-in-use':
+      return 'هذا البريد الإلكتروني مسجل مسبقا، يمكنك تسجيل الدخول';
+    case 'auth/weak-password':
+      return 'كلمة المرور يجب أن تكون 6 أحرف على الأقل';
+    case 'auth/invalid-email':
+      return 'صيغة البريد الإلكتروني غير صحيحة';
+    case 'auth/operation-not-allowed':
+      return 'فعّل خيار Email/Password من إعدادات تسجيل الدخول في فايربيس';
+    case 'auth/too-many-requests':
+      return 'محاولات كثيرة، انتظر قليلا ثم أعد المحاولة';
+    case 'auth/unauthorized-domain':
+      return 'أضف نطاق github.io في Firebase Authentication → Settings → Authorized domains';
+    default:
+      return err?.message || 'تعذر تسجيل الدخول';
+  }
+}
+
 function renderAuthScreen() {
+  const isSignup = state.authMode === 'signup';
   appRoot.innerHTML = `
     <div class="auth-screen">
       <div class="auth-hero">
@@ -223,41 +249,120 @@ function renderAuthScreen() {
         </div>
       </div>
       <div class="auth-body">
-        <div class="feature-row">
-          <div class="feature-icon">${icon('cloud', 22)}</div>
-          <div><h3>مزامنة سحابية فورية</h3><p>نفس البيانات بين الآيفون والأندرويد والكمبيوتر تلقائيا.</p></div>
+        <div class="card">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--surface-stone);padding:4px;border-radius:14px;margin-bottom:16px;">
+            <button type="button" id="auth-tab-login" style="min-height:42px;border-radius:10px;font-size:14px;font-weight:700;${!isSignup ? 'background:var(--surface);color:var(--text-primary);box-shadow:0 2px 8px rgba(0,0,0,0.08);' : 'color:var(--text-muted);'}">تسجيل الدخول</button>
+            <button type="button" id="auth-tab-signup" style="min-height:42px;border-radius:10px;font-size:14px;font-weight:700;${isSignup ? 'background:var(--surface);color:var(--text-primary);box-shadow:0 2px 8px rgba(0,0,0,0.08);' : 'color:var(--text-muted);'}">إنشاء حساب</button>
+          </div>
+          <form id="email-auth-form">
+            ${isSignup ? `
+              <div class="field">
+                <label>الاسم الكامل</label>
+                <input type="text" id="auth-name" placeholder="مثال: إبراهيم محمد" autocomplete="name" required />
+              </div>` : ''}
+            <div class="field">
+              <label>البريد الإلكتروني</label>
+              <input type="email" id="auth-email" dir="ltr" placeholder="name@example.com" autocomplete="email" required />
+            </div>
+            <div class="field">
+              <label>كلمة المرور</label>
+              <input type="password" id="auth-pass" dir="ltr" placeholder="${isSignup ? '6 أحرف على الأقل' : '••••••••'}" autocomplete="${isSignup ? 'new-password' : 'current-password'}" minlength="6" required />
+            </div>
+            ${!isSignup ? `
+              <div style="text-align:left;margin:-4px 0 12px;">
+                <button type="button" id="auth-forgot-btn" style="min-height:36px;min-width:0;font-size:13px;font-weight:600;color:var(--gold);padding:0 4px;">نسيت كلمة المرور؟</button>
+              </div>` : ''}
+            <div id="auth-err" class="error-box" style="display:none;margin-bottom:10px;"></div>
+            <button type="submit" class="btn-primary" id="email-submit-btn">${isSignup ? 'إنشاء حساب جديد' : 'دخول بالبريد الإلكتروني'}</button>
+          </form>
+
+          <div style="display:flex;align-items:center;gap:10px;margin:14px 0;color:var(--text-soft);font-size:12px;">
+            <span style="flex:1;height:1px;background:var(--hairline);"></span>
+            <span>أو</span>
+            <span style="flex:1;height:1px;background:var(--hairline);"></span>
+          </div>
+
+          <button type="button" class="btn-outline" id="google-signin-btn" style="width:100%;">المتابعة بحساب جوجل</button>
         </div>
-        <div class="feature-row">
-          <div class="feature-icon">${icon('group', 22)}</div>
-          <div><h3>دعوة ومشاركة العائلة</h3><p>شارك رمز دعوة مع أقاربك بصلاحية مشرف أو مشاهد.</p></div>
-        </div>
-        <div class="feature-row">
-          <div class="feature-icon">${icon('tree', 22)}</div>
-          <div><h3>سعة لمئات الأفراد مجانا</h3><p>تصميم تراثي أنيق مع بحث فوري وإحصاءات وحساب القرابة.</p></div>
-        </div>
-        <div id="auth-err" class="error-box" style="display:none;"></div>
-        <button class="btn-primary" id="google-signin-btn">تسجيل الدخول بحساب جوجل</button>
+
         ${!window.SHAJARA_FIREBASE_CONFIG ? `<button class="btn-outline" id="auth-reconfig-btn" style="width:100%;margin-top:4px;">تعديل إعدادات فايربيس</button>` : ''}
+        <div style="display:flex;justify-content:center;gap:14px;margin-top:6px;font-size:12px;">
+          <a href="./privacy.html" style="color:var(--text-muted);text-decoration:underline;">سياسة الخصوصية</a>
+          <a href="./terms.html" style="color:var(--text-muted);text-decoration:underline;">شروط الاستخدام</a>
+        </div>
       </div>
     </div>
   `;
+
+  const errEl = appRoot.querySelector('#auth-err');
+  const showErr = (msg) => {
+    errEl.textContent = msg;
+    errEl.style.display = 'block';
+  };
+
+  appRoot.querySelector('#auth-tab-login').addEventListener('click', () => {
+    state.authMode = 'login';
+    renderAuthScreen();
+  });
+  appRoot.querySelector('#auth-tab-signup').addEventListener('click', () => {
+    state.authMode = 'signup';
+    renderAuthScreen();
+  });
+
+  appRoot.querySelector('#email-auth-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errEl.style.display = 'none';
+    const submitBtn = appRoot.querySelector('#email-submit-btn');
+    const email = appRoot.querySelector('#auth-email').value.trim();
+    const pass = appRoot.querySelector('#auth-pass').value;
+    const name = isSignup ? appRoot.querySelector('#auth-name').value.trim() : '';
+
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span class="spinner"></span> جارٍ المعالجة...';
+    try {
+      if (isSignup) {
+        if (!name) throw new Error('الرجاء إدخال الاسم الكامل');
+        await signUpWithEmail({ displayName: name, email, password: pass });
+        showToast('تم إنشاء الحساب! أرسلنا رسالة تحقق إلى بريدك', 'success');
+      } else {
+        await signInWithEmail(email, pass);
+      }
+    } catch (err) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = isSignup ? 'إنشاء حساب جديد' : 'دخول بالبريد الإلكتروني';
+      showErr(mapAuthError(err));
+    }
+  });
+
+  appRoot.querySelector('#auth-forgot-btn')?.addEventListener('click', async () => {
+    errEl.style.display = 'none';
+    const email = appRoot.querySelector('#auth-email').value.trim();
+    if (!email) {
+      showErr('أدخل بريدك الإلكتروني أولا لإرسال رابط إعادة التعيين');
+      return;
+    }
+    try {
+      await resetPasswordEmail(email);
+      showToast('تم إرسال رابط إعادة تعيين كلمة المرور لبريدك', 'success');
+    } catch (err) {
+      showErr(mapAuthError(err));
+    }
+  });
+
   appRoot.querySelector('#google-signin-btn').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
-    const errEl = appRoot.querySelector('#auth-err');
     errEl.style.display = 'none';
     btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span> جارٍ الدخول...';
+    btn.innerHTML = '<span class="spinner dark"></span> جارٍ الدخول...';
     try {
       await signInWithGoogle();
     } catch (err) {
       btn.disabled = false;
-      btn.textContent = 'تسجيل الدخول بحساب جوجل';
-      errEl.textContent = err?.code === 'auth/unauthorized-domain'
-        ? 'أضف نطاق github.io في Firebase Authentication → Settings → Authorized domains'
-        : (err?.message || 'تعذر تسجيل الدخول');
-      errEl.style.display = 'block';
+      btn.textContent = 'المتابعة بحساب جوجل';
+      showErr(mapAuthError(err));
     }
   });
+
   appRoot.querySelector('#auth-reconfig-btn')?.addEventListener('click', () => {
     clearLocalFirebaseConfig();
     state.phase = 'setup';

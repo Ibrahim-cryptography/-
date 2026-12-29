@@ -54,6 +54,33 @@ export async function signInWithGoogle() {
   }
 }
 
+export async function signInWithEmail(email, password) {
+  const res = await authMod.signInWithEmailAndPassword(auth, email.trim(), password);
+  return res.user;
+}
+
+let pendingDisplayName = '';
+
+export async function signUpWithEmail({ displayName, email, password }) {
+  const cleanName = String(displayName || '').trim().slice(0, 80);
+  pendingDisplayName = cleanName;
+  try {
+    const res = await authMod.createUserWithEmailAndPassword(auth, email.trim(), password);
+    if (cleanName) {
+      await authMod.updateProfile(res.user, { displayName: cleanName }).catch(() => {});
+    }
+    await authMod.sendEmailVerification(res.user).catch(() => {});
+    return res.user;
+  } catch (err) {
+    pendingDisplayName = '';
+    throw err;
+  }
+}
+
+export async function resetPasswordEmail(email) {
+  await authMod.sendPasswordResetEmail(auth, email.trim());
+}
+
 export async function signOutUser() {
   if (auth && authMod) await authMod.signOut(auth);
 }
@@ -61,10 +88,15 @@ export async function signOutUser() {
 export async function ensureUserProfile(user) {
   const ref = fsMod.doc(db, 'users', user.uid);
   const snap = await fsMod.getDoc(ref);
-  if (snap.exists()) return { id: snap.id, ...snap.data() };
+  if (snap.exists()) {
+    pendingDisplayName = '';
+    return { id: snap.id, ...snap.data() };
+  }
+  const chosenName = pendingDisplayName || user.displayName || 'مستخدم شجرة';
+  pendingDisplayName = '';
   const payload = {
     userId: user.uid,
-    displayName: (user.displayName || 'مستخدم شجرة').slice(0, 80),
+    displayName: chosenName.slice(0, 80),
     email: (user.email || '').slice(0, 120),
     calendarType: 'gregorian',
     notificationsEnabled: true,
