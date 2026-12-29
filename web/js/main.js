@@ -267,6 +267,136 @@ function mapAuthError(err) {
   }
 }
 
+const EMAIL_TYPOS = {
+  'gmil.com': 'gmail.com',
+  'gmial.com': 'gmail.com',
+  'gmai.com': 'gmail.com',
+  'gmail.co': 'gmail.com',
+  'gmail.con': 'gmail.com',
+  'gamil.com': 'gmail.com',
+  'hotmal.com': 'hotmail.com',
+  'hotmial.com': 'hotmail.com',
+  'hotmail.co': 'hotmail.com',
+  'yaho.com': 'yahoo.com',
+  'yahooo.com': 'yahoo.com',
+  'yahoo.co': 'yahoo.com',
+  'outlok.com': 'outlook.com',
+  'icloud.co': 'icloud.com',
+  'icloud.con': 'icloud.com',
+};
+
+function validateEmailAddress(raw) {
+  const email = String(raw || '').trim().toLowerCase();
+  if (!email) return { ok: false, error: 'الرجاء إدخال البريد الإلكتروني' };
+  if (/\s/.test(email)) return { ok: false, error: 'البريد الإلكتروني لا يجب أن يحتوي على مسافات' };
+  const pattern = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+  if (!pattern.test(email)) {
+    return { ok: false, error: 'صيغة البريد غير صحيحة (مثال: name@gmail.com)' };
+  }
+  const domain = email.split('@')[1];
+  if (domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
+    return { ok: false, error: 'نطاق البريد الإلكتروني غير صالح' };
+  }
+  if (EMAIL_TYPOS[domain]) {
+    const fixed = `${email.split('@')[0]}@${EMAIL_TYPOS[domain]}`;
+    return { ok: false, error: `هل تقصد ${fixed}؟ تأكد من كتابة البريد بشكل صحيح.` };
+  }
+  return { ok: true, email };
+}
+
+function openForgotPasswordSheet(prefillEmail = '') {
+  openSheet({
+    title: 'استعادة كلمة المرور',
+    bodyHtml: `
+      <div id="fp-form-wrap">
+        <p class="muted" style="margin:0 0 12px;line-height:1.75;">أدخل بريدك الإلكتروني المسجل وسنرسل لك رابط استعادة آمن لاختيار كلمة مرور جديدة.</p>
+        <form id="fp-form" novalidate>
+          <div class="field">
+            <label>البريد الإلكتروني</label>
+            <input type="email" id="fp-email" dir="ltr" placeholder="name@gmail.com" autocomplete="email" value="${escapeHtml(prefillEmail || getLastEmail())}" required />
+          </div>
+          <div id="fp-err" class="error-box" style="display:none;margin-bottom:10px;"></div>
+          <button type="submit" class="btn-primary" id="fp-send-btn">إرسال رابط الاستعادة</button>
+        </form>
+      </div>
+      <div id="fp-done-wrap" style="display:none;text-align:center;">
+        <div style="width:52px;height:52px;margin:0 auto 10px;border-radius:16px;background:var(--gold-soft);color:var(--gold);display:grid;place-items:center;">
+          ${icon('cloud', 26)}
+        </div>
+        <h3 style="margin:0 0 6px;font-size:17px;">تم إرسال رابط الاستعادة</h3>
+        <p class="muted" style="margin:0 0 8px;line-height:1.7;">تحقق من صندوق الوارد أو مجلد الرسائل غير المرغوب فيها (Spam) على هذا البريد:</p>
+        <div class="code-box" id="fp-sent-email" style="text-align:center;margin-bottom:14px;"></div>
+        <button class="btn-soft" id="fp-resend-btn" style="width:100%;margin-bottom:8px;">إعادة إرسال الرابط</button>
+        <button class="btn-outline" id="fp-close-done" style="width:100%;">العودة لتسجيل الدخول</button>
+      </div>
+    `,
+    onMount: (el) => {
+      const errEl = el.querySelector('#fp-err');
+      const sendBtn = el.querySelector('#fp-send-btn');
+      const resendBtn = el.querySelector('#fp-resend-btn');
+      let lastSentEmail = '';
+
+      const startCooldown = (btn) => {
+        let sec = 30;
+        btn.disabled = true;
+        const tick = () => {
+          if (!btn.isConnected) return;
+          if (sec <= 0) {
+            btn.disabled = false;
+            btn.textContent = 'إعادة إرسال الرابط';
+            return;
+          }
+          btn.textContent = `إعادة الإرسال بعد ${sec} ثانية`;
+          sec--;
+          setTimeout(tick, 1000);
+        };
+        tick();
+      };
+
+      el.querySelector('#fp-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        errEl.style.display = 'none';
+        const check = validateEmailAddress(el.querySelector('#fp-email').value);
+        if (!check.ok) {
+          errEl.textContent = check.error;
+          errEl.style.display = 'block';
+          return;
+        }
+        sendBtn.disabled = true;
+        sendBtn.innerHTML = '<span class="spinner"></span> جارٍ الإرسال...';
+        try {
+          saveLastEmail(check.email);
+          await resetPasswordEmail(check.email);
+          lastSentEmail = check.email;
+          el.querySelector('#fp-form-wrap').style.display = 'none';
+          el.querySelector('#fp-done-wrap').style.display = 'block';
+          el.querySelector('#fp-sent-email').textContent = check.email;
+          showToast('تم إرسال رابط استعادة كلمة المرور', 'success');
+          startCooldown(resendBtn);
+        } catch (err) {
+          sendBtn.disabled = false;
+          sendBtn.textContent = 'إرسال رابط الاستعادة';
+          errEl.textContent = mapAuthError(err);
+          errEl.style.display = 'block';
+        }
+      });
+
+      resendBtn.addEventListener('click', async () => {
+        if (!lastSentEmail) return;
+        try {
+          await resetPasswordEmail(lastSentEmail);
+          showToast('تم إعادة إرسال الرابط', 'success');
+          startCooldown(resendBtn);
+        } catch (err) {
+          showToast(mapAuthError(err), 'error');
+        }
+      });
+
+      el.querySelector('#fp-close-done').addEventListener('click', closeModal);
+    },
+  });
+}
+
 function renderAuthScreen() {
   const isSignup = state.authMode === 'signup';
   appRoot.innerHTML = `
@@ -286,7 +416,7 @@ function renderAuthScreen() {
             <button type="button" id="auth-tab-login" style="min-height:42px;border-radius:10px;font-size:14px;font-weight:700;${!isSignup ? 'background:var(--surface);color:var(--text-primary);box-shadow:0 2px 8px rgba(0,0,0,0.08);' : 'color:var(--text-muted);'}">تسجيل الدخول</button>
             <button type="button" id="auth-tab-signup" style="min-height:42px;border-radius:10px;font-size:14px;font-weight:700;${isSignup ? 'background:var(--surface);color:var(--text-primary);box-shadow:0 2px 8px rgba(0,0,0,0.08);' : 'color:var(--text-muted);'}">إنشاء حساب</button>
           </div>
-          <form id="email-auth-form">
+          <form id="email-auth-form" novalidate>
             ${isSignup ? `
               <div class="field">
                 <label>الاسم الكامل</label>
@@ -294,11 +424,14 @@ function renderAuthScreen() {
               </div>` : ''}
             <div class="field">
               <label>البريد الإلكتروني</label>
-              <input type="email" id="auth-email" dir="ltr" placeholder="name@example.com" autocomplete="email" value="${escapeHtml(getLastEmail())}" required />
+              <input type="email" id="auth-email" dir="ltr" placeholder="name@gmail.com" autocomplete="email" value="${escapeHtml(getLastEmail())}" required />
             </div>
             <div class="field">
               <label>كلمة المرور</label>
-              <input type="password" id="auth-pass" dir="ltr" placeholder="${isSignup ? '6 أحرف على الأقل' : '••••••••'}" autocomplete="${isSignup ? 'new-password' : 'current-password'}" minlength="6" required />
+              <div class="password-wrap">
+                <input type="password" id="auth-pass" dir="ltr" placeholder="${isSignup ? '6 أحرف على الأقل' : '••••••••'}" autocomplete="${isSignup ? 'new-password' : 'current-password'}" minlength="6" required />
+                <button type="button" class="password-toggle" id="auth-pass-toggle" aria-label="إظهار كلمة المرور">${icon('eye', 20)}</button>
+              </div>
             </div>
             ${!isSignup ? `
               <div style="text-align:left;margin:-4px 0 12px;">
@@ -332,6 +465,15 @@ function renderAuthScreen() {
     errEl.style.display = 'block';
   };
 
+  const passInput = appRoot.querySelector('#auth-pass');
+  const passToggle = appRoot.querySelector('#auth-pass-toggle');
+  passToggle.addEventListener('click', () => {
+    const showing = passInput.type === 'text';
+    passInput.type = showing ? 'password' : 'text';
+    passToggle.innerHTML = icon(showing ? 'eye' : 'eyeOff', 20);
+    passToggle.setAttribute('aria-label', showing ? 'إظهار كلمة المرور' : 'إخفاء كلمة المرور');
+  });
+
   appRoot.querySelector('#auth-tab-login').addEventListener('click', () => {
     state.authMode = 'login';
     renderAuthScreen();
@@ -345,17 +487,30 @@ function renderAuthScreen() {
     e.preventDefault();
     errEl.style.display = 'none';
     const submitBtn = appRoot.querySelector('#email-submit-btn');
-    const email = appRoot.querySelector('#auth-email').value.trim();
-    const pass = appRoot.querySelector('#auth-pass').value;
+    const emailRaw = appRoot.querySelector('#auth-email').value;
+    const pass = passInput.value;
     const name = isSignup ? appRoot.querySelector('#auth-name').value.trim() : '';
+
+    if (isSignup && !name) {
+      showErr('الرجاء إدخال الاسم الكامل');
+      return;
+    }
+    const emailCheck = validateEmailAddress(emailRaw);
+    if (!emailCheck.ok) {
+      showErr(emailCheck.error);
+      return;
+    }
+    if (!pass || pass.length < 6) {
+      showErr('كلمة المرور يجب أن تكون 6 أحرف على الأقل');
+      return;
+    }
 
     submitBtn.disabled = true;
     submitBtn.innerHTML = '<span class="spinner"></span> جارٍ المعالجة...';
-    saveLastEmail(email);
+    saveLastEmail(emailCheck.email);
     try {
       if (isSignup) {
-        if (!name) throw new Error('الرجاء إدخال الاسم الكامل');
-        const newUser = await signUpWithEmail({ displayName: name, email, password: pass });
+        const newUser = await signUpWithEmail({ displayName: name, email: emailCheck.email, password: pass });
         try {
           await sendVerificationEmail(newUser);
           showToast('تم إرسال رابط التفعيل إلى بريدك الإلكتروني', 'success');
@@ -363,7 +518,7 @@ function renderAuthScreen() {
           showToast('أُنشئ الحساب، لكن تعذر إرسال الرابط: ' + mapAuthError(mailErr), 'error');
         }
       } else {
-        await signInWithEmail(email, pass);
+        await signInWithEmail(emailCheck.email, pass);
       }
     } catch (err) {
       submitBtn.disabled = false;
@@ -372,19 +527,8 @@ function renderAuthScreen() {
     }
   });
 
-  appRoot.querySelector('#auth-forgot-btn')?.addEventListener('click', async () => {
-    errEl.style.display = 'none';
-    const email = appRoot.querySelector('#auth-email').value.trim();
-    if (!email) {
-      showErr('أدخل بريدك الإلكتروني أولا لإرسال رابط إعادة التعيين');
-      return;
-    }
-    try {
-      await resetPasswordEmail(email);
-      showToast('تم إرسال رابط إعادة تعيين كلمة المرور لبريدك', 'success');
-    } catch (err) {
-      showErr(mapAuthError(err));
-    }
+  appRoot.querySelector('#auth-forgot-btn')?.addEventListener('click', () => {
+    openForgotPasswordSheet(appRoot.querySelector('#auth-email').value.trim());
   });
 
   appRoot.querySelector('#google-signin-btn').addEventListener('click', async (e) => {

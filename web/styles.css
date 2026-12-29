@@ -927,6 +927,27 @@ button:disabled {
 }
 .field textarea { min-height: 88px; resize: vertical; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.password-wrap input {
+  padding-right: 48px;
+}
+.password-toggle {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+}
+.password-toggle:active { background: var(--surface-stone); }
 
 /* Modals / Bottom Sheets */
 .modal-backdrop {
