@@ -47,6 +47,8 @@ import com.example.data.FamilyMember
 import com.example.data.Gender
 import com.example.data.RelationType
 import com.example.data.ShajaraRepository
+import com.example.data.needsEmailVerification
+import com.example.data.saveLastEmail
 import com.example.data.signOutUser
 import com.example.ui.components.FloatingBottomNavBar
 import com.example.ui.components.JoinTreeDialog
@@ -58,6 +60,7 @@ import com.example.ui.screens.AddEditMemberSheet
 import com.example.ui.screens.AddNewsSheet
 import com.example.ui.screens.AssignWifeChildrenSheet
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.VerifyEmailScreen
 import com.example.ui.screens.BulkAddChildrenSheet
 import com.example.ui.screens.CreateTreeDialog
 import com.example.ui.screens.EditProfileDialog
@@ -170,10 +173,40 @@ private fun ShajaraRoot() {
     }
 
     val user = currentUser
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var emailVerifiedTick by remember { mutableStateOf(0) }
+    val requiresVerification = remember(user?.uid, user?.isEmailVerified, emailVerifiedTick) {
+        needsEmailVerification(user)
+    }
+
+    LaunchedEffect(user?.email) {
+        val mail = user?.email.orEmpty()
+        if (mail.isNotBlank()) saveLastEmail(context, mail)
+    }
+
     if (user == null) {
         ShajaraTheme {
             AuthScreen(
-                onAuthSuccess = { currentUser = runCatching { Firebase.auth.currentUser }.getOrNull() },
+                onAuthSuccess = {
+                    currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+                    emailVerifiedTick++
+                },
+            )
+        }
+    } else if (requiresVerification) {
+        ShajaraTheme {
+            VerifyEmailScreen(
+                email = user.email.orEmpty(),
+                onVerified = {
+                    currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+                    emailVerifiedTick++
+                },
+                onSignOut = {
+                    signOutUser(credentialManager, scope) {
+                        currentUser = null
+                    }
+                },
             )
         }
     } else {

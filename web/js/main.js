@@ -47,6 +47,7 @@ const state = {
   tab: 'home', // 'home' | 'news' | 'trees' | 'settings'
   newsFilter: 'ALL',
   treeViewerOpen: false,
+  dismissCompletion: false,
 };
 
 let unsubProfile = null;
@@ -450,6 +451,28 @@ function renderAuthScreen() {
           <button type="button" class="btn-outline" id="google-signin-btn" style="width:100%;">المتابعة بحساب جوجل</button>
         </div>
 
+        <div class="feature-row">
+          <div class="feature-icon">${icon('cloud', 20)}</div>
+          <div>
+            <h3>نسخ احتياطي سحابي فوري</h3>
+            <p>تحفظ بياناتك تلقائيا في السحابة مع إمكانية التصدير والاستعادة في أي وقت.</p>
+          </div>
+        </div>
+        <div class="feature-row">
+          <div class="feature-icon">${icon('group', 20)}</div>
+          <div>
+            <h3>دعوة ومشاركة العائلة</h3>
+            <p>أرسل رمز دعوة لأقاربك للانضمام والمساهمة في بناء الشجرة ونشر الأخبار.</p>
+          </div>
+        </div>
+        <div class="feature-row">
+          <div class="feature-icon">${icon('tree', 20)}</div>
+          <div>
+            <h3>سعة لمئات الأفراد دون قيود</h3>
+            <p>تصفح الأنساب والفروع الكبيرة بسلاسة مع بحث فوري وإحصاءات شاملة.</p>
+          </div>
+        </div>
+
         ${!window.SHAJARA_FIREBASE_CONFIG ? `<button class="btn-outline" id="auth-reconfig-btn" style="width:100%;margin-top:4px;">تعديل إعدادات فايربيس</button>` : ''}
         <div style="display:flex;justify-content:center;gap:14px;margin-top:6px;font-size:12px;">
           <a href="./privacy.html" style="color:var(--text-muted);text-decoration:underline;">سياسة الخصوصية</a>
@@ -552,27 +575,116 @@ function renderAuthScreen() {
   });
 }
 
+function computeImmediateFamily(members, selfId) {
+  const self = (selfId && members.find((m) => m.id === selfId)) || members[0] || null;
+  if (!self) return { self: null, father: null, mother: null, siblings: [], spouses: [], children: [] };
+  const byId = new Map(members.map((m) => [m.id, m]));
+  const father = self.fatherId ? byId.get(self.fatherId) || null : null;
+  const mother = self.motherId ? byId.get(self.motherId) || null : null;
+  const spouses = (self.spouseIds || []).map((id) => byId.get(id)).filter(Boolean);
+  const children = members.filter((m) => m.fatherId === self.id || m.motherId === self.id);
+  const siblings = members.filter((m) => {
+    if (m.id === self.id) return false;
+    return (self.fatherId && m.fatherId === self.fatherId) || (self.motherId && m.motherId === self.motherId);
+  });
+  return { self, father, mother, siblings, spouses, children };
+}
+
+function getProfileCompletion(profile) {
+  let count = 1; // account name
+  const missing = [];
+  if (profile?.phone) count++; else missing.push('رقم الجوال');
+  if (profile?.birthDate) count++; else missing.push('تاريخ الميلاد');
+  if (profile?.birthCity) count++; else missing.push('مدينة الميلاد');
+  return {
+    count,
+    label: missing.length ? `ينقصها: ${missing.join('، ')}` : 'ملفك الشخصي مكتمل',
+  };
+}
+
 function renderHomeView() {
   const tree = state.activeTree;
   const stats = computeStats(state.members);
   const roleMeta = ROLE_META[state.role] || ROLE_META.viewer;
   const selfId = state.profile?.selfMemberId;
-  const stripMembers = state.members.slice(0, 12);
+  const imm = computeImmediateFamily(state.members, selfId);
+  const spouse = imm.spouses[0] || null;
+  const extraSibs = Math.max(0, imm.siblings.length - 2);
+  const completion = getProfileCompletion(state.profile);
+  const totalCount = Math.max(stats.total, Number(tree?.memberCount || 0));
+  const genCount = Math.max(stats.generationCount, Number(tree?.generationCount || 0));
 
   const heroHtml = tree ? `
-    <div class="hero-tree-card">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-        <span class="hero-role-pill">${escapeHtml(roleMeta.label)}</span>
-        <span style="font-size:12px;opacity:0.8;">${escapeHtml(state.profile?.displayName || '')}</span>
+    <div class="hero-tree-card heritage">
+      <div class="hero-bg-wrap">
+        <img class="hero-bg-img" src="./assets/hero.jpg" alt="" />
+        <div class="hero-bg-scrim"></div>
       </div>
-      <h2 class="hero-tree-name">${escapeHtml(tree.name)}</h2>
-      <p class="hero-tree-desc">${escapeHtml(tree.description || 'شجرة عائلة متعاونة محفوظة في السحابة')}</p>
-      <div class="hero-stats-row">
-        <div class="hero-stat-pill"><strong>${stats.total}</strong><span>الأفراد</span></div>
-        <div class="hero-stat-pill"><strong>${stats.generationCount}</strong><span>الأجيال</span></div>
-        <div class="hero-stat-pill"><strong>${state.news.length}</strong><span>الأخبار</span></div>
+      <div class="hero-inner">
+        <div class="hero-top-row">
+          <div style="min-width:0;flex:1;">
+            <div class="hero-label-row">
+              <span class="gold-dot"></span>
+              <span>شجرتك</span>
+              <span class="hero-role-badge">${escapeHtml(roleMeta.label)}</span>
+            </div>
+            <h2 class="hero-tree-name" style="margin:6px 0 2px;font-size:22px;">${escapeHtml(tree.name)}</h2>
+            <p class="hero-tree-desc" style="font-size:12px;">${totalCount} فرد • ${genCount} أجيال</p>
+          </div>
+          <button class="hero-open-pill" id="home-open-tree">
+            فتح الشجرة ${icon('chevronLeft', 18)}
+          </button>
+        </div>
+
+        <div class="fam-row-2">
+          <button class="fam-parent-tile" id="home-tile-father">
+            ${imm.father
+              ? `${avatarHtml(imm.father, 'sm')}<div class="meta"><strong>${escapeHtml(imm.father.name)}</strong><small>والدك</small></div>`
+              : `<div class="tile-plus">${icon('plus', 18)}</div><strong>أضف والدك</strong>`}
+          </button>
+          <button class="fam-parent-tile" id="home-tile-mother">
+            ${imm.mother
+              ? `${avatarHtml(imm.mother, 'sm')}<div class="meta"><strong>${escapeHtml(imm.mother.name)}</strong><small>والدتك</small></div>`
+              : `<div class="tile-plus">${icon('plus', 18)}</div><strong>أضف والدتك</strong>`}
+          </button>
+        </div>
+
+        <div class="fam-row-3">
+          <button class="fam-mid-tile" id="home-tile-siblings">
+            ${imm.siblings.length === 0
+              ? `<div class="tile-plus">${icon('plus', 18)}</div><strong>أضف إخوتك</strong>`
+              : `<div class="sib-avatars">
+                  ${imm.siblings.slice(0, 2).map((s) => avatarHtml(s, 'sm')).join('')}
+                  ${extraSibs > 0 ? `<span class="sib-extra">+${extraSibs}</span>` : ''}
+                 </div>
+                 <strong>إخوتك</strong>
+                 <small>${imm.siblings.length <= 2 ? escapeHtml(imm.siblings.map((s) => s.name).join('، ')) : `${imm.siblings.length} إخوة • عرض`}</small>`}
+          </button>
+
+          <button class="fam-mid-tile self-card" id="home-tile-self">
+            ${imm.self
+              ? avatarHtml(imm.self)
+              : `<div class="avatar male">${escapeHtml((state.profile?.displayName || 'أ').slice(0, 1))}</div>`}
+            <strong>${escapeHtml(imm.self?.name || state.profile?.displayName || 'أنت')}</strong>
+            <small>أنت</small>
+          </button>
+
+          <button class="fam-mid-tile ${spouse ? '' : 'dashed'}" id="home-tile-spouse">
+            ${spouse
+              ? `${avatarHtml(spouse, 'sm')}<strong>${escapeHtml(spouse.name)}</strong><small>${spouse.gender === 'FEMALE' ? 'زوجتك' : 'زوجك'}</small>`
+              : `<div class="tile-plus">${icon('plus', 18)}</div><strong>${imm.self?.gender === 'FEMALE' ? 'زوجك' : 'زوجتك'}</strong>`}
+          </button>
+        </div>
+
+        <button class="fam-children-tile ${imm.children.length ? '' : 'dashed'}" id="home-tile-children">
+          <span class="tile-plus-sm">${icon('plus', 16)}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            ${imm.children.length === 0
+              ? 'أبناؤك'
+              : `أبناؤك (${imm.children.length}): ${escapeHtml(imm.children.slice(0, 3).map((c) => c.name).join('، '))}`}
+          </span>
+        </button>
       </div>
-      <button class="btn-primary" id="home-open-tree">${icon('tree', 20)} استعراض الشجرة التفاعلية</button>
     </div>
   ` : `
     <div class="hero-tree-card" style="text-align:center;">
@@ -585,32 +697,30 @@ function renderHomeView() {
     </div>
   `;
 
-  const familyStripHtml = tree && stripMembers.length ? `
-    <div class="card">
-      <div class="card-title-row">
-        <h3 class="card-title">أفراد الشجرة</h3>
-        <button class="btn-soft" id="home-see-all" style="min-height:36px;padding:0 12px;">عرض الكل</button>
+  const completionHtml = !state.dismissCompletion && state.profile ? `
+    <div class="completion-card">
+      <div class="completion-top">
+        <div>
+          <h3>${completion.count >= 4 ? 'بياناتك مكتملة' : 'التالي: أضف بياناتك'}</h3>
+          <p>${escapeHtml(completion.label)}</p>
+        </div>
+        <button class="icon-btn stone" style="width:36px;height:36px;min-width:36px;min-height:36px;" id="home-dismiss-completion" aria-label="إخفاء">${icon('close', 16)}</button>
       </div>
-      <div class="family-strip">
-        ${stripMembers.map((m) => `
-          <button class="family-chip" data-member-chip="${escapeHtml(m.id)}">
-            ${avatarHtml(m)}
-            <span>${escapeHtml(m.name)}</span>
-            <small>${m.id === selfId ? 'أنت' : ('الجيل ' + (Number(m.generation || 0) + 1))}</small>
-          </button>
-        `).join('')}
+      <div class="completion-bar-row">
+        <div class="progress-track"><div class="progress-fill" style="width:${(completion.count / 4) * 100}%"></div></div>
+        <span>${completion.count} من 4</span>
       </div>
+      <button class="btn-primary" id="home-complete-profile">${completion.count >= 4 ? 'تعديل بياناتك' : 'أضف بياناتك'}</button>
     </div>
   ` : '';
 
-  const quickActionsHtml = tree ? `
+  const quickActions3Html = tree ? `
+    <div class="quick-actions-3">
+      <button class="qa-3-tile" id="home-act-invite">${icon('group', 22)}<span>دعوة العائلة</span></button>
+      <button class="qa-3-tile" id="home-act-share">${icon('share', 22)}<span>مشاركة</span></button>
+      <button class="qa-3-tile" id="home-act-backup">${icon('cloud', 22)}<span>نسخ سحابي</span></button>
+    </div>
     <div class="quick-grid">
-      ${canEditRole(state.role) ? `
-      <button class="quick-tile" id="qa-add-member">
-        <div class="qt-icon gold">${icon('plus', 20)}</div>
-        <strong>إضافة فرد</strong>
-        <span>أضف ابنا أو والدا أو زوجا</span>
-      </button>` : ''}
       <button class="quick-tile" id="qa-relation">
         <div class="qt-icon">${icon('link', 20)}</div>
         <strong>صلة القرابة</strong>
@@ -620,11 +730,6 @@ function renderHomeView() {
         <div class="qt-icon">${icon('stats', 20)}</div>
         <strong>الإحصاءات</strong>
         <span>الأجيال والفروع والأحياء</span>
-      </button>
-      <button class="quick-tile" id="qa-members">
-        <div class="qt-icon gold">${icon('group', 20)}</div>
-        <strong>المشاركون والدعوات</strong>
-        <span>${state.collaborators.length} مشارك في الشجرة</span>
       </button>
     </div>
   ` : '';
@@ -655,7 +760,6 @@ function renderHomeView() {
         <div class="top-header">
           <div>
             <h1>شجرة</h1>
-            <div class="subtitle">${tree ? escapeHtml(tree.name) : 'أهلا بك'}</div>
           </div>
           <div class="header-actions">
             ${tree ? `<button class="icon-btn translucent" id="home-search-btn" aria-label="بحث">${icon('search', 22)}</button>` : ''}
@@ -666,8 +770,8 @@ function renderHomeView() {
           </div>
         </div>
         ${heroHtml}
-        ${quickActionsHtml}
-        ${familyStripHtml}
+        ${completionHtml}
+        ${quickActions3Html}
         ${latestNewsHtml}
       </div>
     </div>
@@ -825,23 +929,69 @@ function bindMainEvents() {
   });
 
   // Home bindings
+  const immHome = computeImmediateFamily(state.members, state.profile?.selfMemberId);
+  const canEdit = canEditRole(state.role);
   appRoot.querySelector('#home-open-tree')?.addEventListener('click', () => { state.treeViewerOpen = true; render(); });
-  appRoot.querySelector('#home-see-all')?.addEventListener('click', () => { state.treeViewerOpen = true; render(); });
   appRoot.querySelector('#home-search-btn')?.addEventListener('click', () => { state.treeViewerOpen = true; render(); });
   appRoot.querySelector('#home-news-btn')?.addEventListener('click', () => { state.tab = 'news'; render(); });
   appRoot.querySelector('#home-goto-news')?.addEventListener('click', () => { state.tab = 'news'; render(); });
   appRoot.querySelector('#home-create-tree')?.addEventListener('click', openCreateTreeSheet);
   appRoot.querySelector('#home-join-tree')?.addEventListener('click', openJoinTreeSheet);
-  appRoot.querySelector('#qa-add-member')?.addEventListener('click', () => openAddMemberSheet({}));
+  appRoot.querySelector('#home-tile-father')?.addEventListener('click', () => {
+    if (immHome.father) openMemberDetailSheet(immHome.father);
+    else if (canEdit && immHome.self) openAddMemberSheet({ asFatherOf: immHome.self });
+    else if (canEdit) openAddMemberSheet({});
+    else showToast('صلاحيتك مشاهد فقط');
+  });
+  appRoot.querySelector('#home-tile-mother')?.addEventListener('click', () => {
+    if (immHome.mother) openMemberDetailSheet(immHome.mother);
+    else if (canEdit && immHome.self) openAddMemberSheet({ asMotherOf: immHome.self });
+    else if (canEdit) openAddMemberSheet({});
+    else showToast('صلاحيتك مشاهد فقط');
+  });
+  appRoot.querySelector('#home-tile-siblings')?.addEventListener('click', () => {
+    if (immHome.siblings.length) { state.treeViewerOpen = true; render(); }
+    else if (canEdit && immHome.self?.fatherId) {
+      const father = state.members.find((m) => m.id === immHome.self.fatherId);
+      openAddMemberSheet(father ? { parentMember: father } : {});
+    } else if (canEdit) openAddMemberSheet({});
+    else showToast('صلاحيتك مشاهد فقط');
+  });
+  appRoot.querySelector('#home-tile-self')?.addEventListener('click', () => {
+    if (immHome.self) openMemberDetailSheet(immHome.self);
+    else if (canEdit) openAddMemberSheet({});
+  });
+  appRoot.querySelector('#home-tile-spouse')?.addEventListener('click', () => {
+    const sp = immHome.spouses[0];
+    if (sp) openMemberDetailSheet(sp);
+    else if (canEdit && immHome.self) openAddMemberSheet({ spouseOf: immHome.self });
+    else if (canEdit) openAddMemberSheet({});
+    else showToast('صلاحيتك مشاهد فقط');
+  });
+  appRoot.querySelector('#home-tile-children')?.addEventListener('click', () => {
+    if (canEdit && immHome.self) openAddMemberSheet({ parentMember: immHome.self });
+    else if (canEdit) openAddMemberSheet({});
+    else { state.treeViewerOpen = true; render(); }
+  });
+  appRoot.querySelector('#home-dismiss-completion')?.addEventListener('click', () => {
+    state.dismissCompletion = true;
+    render();
+  });
+  appRoot.querySelector('#home-complete-profile')?.addEventListener('click', openEditProfileSheet);
+  appRoot.querySelector('#home-act-invite')?.addEventListener('click', openManageSheet);
+  appRoot.querySelector('#home-act-share')?.addEventListener('click', openManageSheet);
+  appRoot.querySelector('#home-act-backup')?.addEventListener('click', async () => {
+    if (!state.activeTree) return;
+    if (canEdit) {
+      await backupTreeTimestamp(state.activeTree.id).catch(() => {});
+      showToast('تم تحديث النسخ الاحتياطي السحابي', 'success');
+    } else {
+      exportTreeAsJson(state.activeTree, state.members, state.news);
+      showToast('تم تنزيل نسخة احتياطية', 'success');
+    }
+  });
   appRoot.querySelector('#qa-relation')?.addEventListener('click', openRelationSheet);
   appRoot.querySelector('#qa-stats')?.addEventListener('click', openStatsSheet);
-  appRoot.querySelector('#qa-members')?.addEventListener('click', openManageSheet);
-  appRoot.querySelectorAll('[data-member-chip]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const m = state.members.find((i) => i.id === btn.dataset.memberChip);
-      if (m) openMemberDetailSheet(m);
-    });
-  });
 
   // News bindings
   appRoot.querySelectorAll('[data-news-filter]').forEach((btn) => {
@@ -893,6 +1043,17 @@ function bindMainEvents() {
 
   // Settings bindings
   appRoot.querySelector('#btn-edit-profile')?.addEventListener('click', openEditProfileSheet);
+  appRoot.querySelector('#settings-tree-strip')?.addEventListener('click', () => { state.tab = 'trees'; render(); });
+  appRoot.querySelector('#settings-cloud-card')?.addEventListener('click', async () => {
+    if (!state.activeTree) return showToast('أنشئ شجرة أولا للنسخ السحابي');
+    if (canEditRole(state.role)) {
+      await backupTreeTimestamp(state.activeTree.id).catch(() => {});
+      showToast('تم تحديث النسخ الاحتياطي السحابي', 'success');
+    } else {
+      exportTreeAsJson(state.activeTree, state.members, state.news);
+      showToast('تم تنزيل نسخة احتياطية', 'success');
+    }
+  });
   appRoot.querySelector('#toggle-theme')?.addEventListener('click', () => {
     applyTheme(getSavedTheme() === 'dark' ? 'light' : 'dark');
     render();

@@ -15,7 +15,10 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +26,136 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+private const val AUTH_PREFS_NAME = "shajara_auth_prefs"
+private const val KEY_LAST_EMAIL = "last_email"
+
+private val EMAIL_TYPOS = mapOf(
+    "gmil.com" to "gmail.com",
+    "gmial.com" to "gmail.com",
+    "gmai.com" to "gmail.com",
+    "gmail.co" to "gmail.com",
+    "gmail.con" to "gmail.com",
+    "gamil.com" to "gmail.com",
+    "hotmal.com" to "hotmail.com",
+    "hotmial.com" to "hotmail.com",
+    "hotmail.co" to "hotmail.com",
+    "yaho.com" to "yahoo.com",
+    "yahooo.com" to "yahoo.com",
+    "yahoo.co" to "yahoo.com",
+    "outlok.com" to "outlook.com",
+    "icloud.co" to "icloud.com",
+    "icloud.con" to "icloud.com",
+)
+
+private val EMAIL_REGEX = Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+
+data class EmailValidationResult(
+    val ok: Boolean,
+    val email: String = "",
+    val error: String = "",
+)
+
+fun validateEmailAddress(raw: String): EmailValidationResult {
+    val email = raw.trim().lowercase()
+    if (email.isEmpty()) return EmailValidationResult(false, error = "الرجاء إدخال البريد الإلكتروني")
+    if (email.any { it.isWhitespace() }) return EmailValidationResult(false, error = "البريد الإلكتروني لا يجب أن يحتوي على مسافات")
+    if (!EMAIL_REGEX.matches(email)) {
+        return EmailValidationResult(false, error = "صيغة البريد غير صحيحة (مثال: name@gmail.com)")
+    }
+    val parts = email.split("@")
+    val domain = parts.getOrNull(1).orEmpty()
+    if (domain.startsWith(".") || domain.endsWith(".") || domain.contains("..")) {
+        return EmailValidationResult(false, error = "نطاق البريد الإلكتروني غير صالح")
+    }
+    val suggested = EMAIL_TYPOS[domain]
+    if (suggested != null) {
+        return EmailValidationResult(
+            false,
+            error = "هل تقصد ${parts[0]}@$suggested؟ تأكد من كتابة البريد بشكل صحيح.",
+        )
+    }
+    return EmailValidationResult(true, email = email)
+}
+
+fun saveLastEmail(context: Context, email: String) {
+    val clean = email.trim()
+    if (clean.isEmpty()) return
+    runCatching {
+        context.getSharedPreferences(AUTH_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_EMAIL, clean)
+            .apply()
+    }
+}
+
+fun getLastEmail(context: Context): String {
+    return runCatching {
+        context.getSharedPreferences(AUTH_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_EMAIL, "")
+            .orEmpty()
+    }.getOrDefault("")
+}
+
+fun needsEmailVerification(user: FirebaseUser?): Boolean {
+    if (user == null) return false
+    val usesPassword = user.providerData.any { it.providerId == "password" }
+    return usesPassword && !user.isEmailVerified
+}
+
+fun mapFirebaseAuthError(err: Throwable?): String {
+    val code = (err as? FirebaseAuthException)?.errorCode
+    return when (code) {
+        "ERROR_INVALID_CREDENTIAL",
+        "ERROR_WRONG_PASSWORD",
+        "ERROR_USER_NOT_FOUND",
+        -> "البريد الإلكتروني أو كلمة المرور غير صحيحة"
+        "ERROR_EMAIL_ALREADY_IN_USE" -> "هذا البريد الإلكتروني مسجل مسبقا، يمكنك تسجيل الدخول"
+        "ERROR_WEAK_PASSWORD" -> "كلمة المرور يجب أن تكون 6 أحرف على الأقل"
+        "ERROR_INVALID_EMAIL" -> "صيغة البريد الإلكتروني غير صحيحة"
+        "ERROR_OPERATION_NOT_ALLOWED" -> "فعّل خيار Email/Password من إعدادات تسجيل الدخول في فايربيس"
+        "ERROR_TOO_MANY_REQUESTS" -> "محاولات كثيرة، انتظر قليلا ثم أعد المحاولة"
+        "ERROR_NETWORK_REQUEST_FAILED" -> "تحقق من اتصال الإنترنت ثم أعد المحاولة"
+        else -> err?.localizedMessage ?: "تعذر إتمام العملية"
+    }
+}
+
+suspend fun signInWithEmail(email: String, password: String): FirebaseUser {
+    Firebase.auth.setLanguageCode("ar")
+    val result = Firebase.auth.signInWithEmailAndPassword(email.trim(), password).await()
+    return result.user ?: error("تعذر تسجيل الدخول")
+}
+
+suspend fun signUpWithEmail(displayName: String, email: String, password: String): FirebaseUser {
+    Firebase.auth.setLanguageCode("ar")
+    val result = Firebase.auth.createUserWithEmailAndPassword(email.trim(), password).await()
+    val user = result.user ?: error("تعذر إنشاء الحساب")
+    val cleanName = displayName.trim()
+    if (cleanName.isNotEmpty()) {
+        runCatching {
+            val req = UserProfileChangeRequest.Builder().setDisplayName(cleanName).build()
+            user.updateProfile(req).await()
+        }
+    }
+    return user
+}
+
+suspend fun sendVerificationEmail(user: FirebaseUser? = Firebase.auth.currentUser) {
+    Firebase.auth.setLanguageCode("ar")
+    val target = user ?: error("لا يوجد مستخدم مسجل حاليا")
+    target.sendEmailVerification().await()
+}
+
+suspend fun reloadCurrentUser(): FirebaseUser? {
+    val user = Firebase.auth.currentUser ?: return null
+    user.reload().await()
+    return Firebase.auth.currentUser
+}
+
+suspend fun sendPasswordResetEmail(email: String) {
+    Firebase.auth.setLanguageCode("ar")
+    Firebase.auth.sendPasswordResetEmail(email.trim()).await()
+}
 
 private tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this

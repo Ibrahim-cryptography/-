@@ -125,6 +125,9 @@ export function renderSettingsView(state) {
   const theme = getSavedTheme();
   const cal = state.profile?.calendarType === 'hijri' ? 'hijri' : 'gregorian';
   const showIosGuide = isIosSafari() && !isStandaloneMode();
+  const lastBackup = state.activeTree?.lastBackupAt
+    ? `آخر نسخ سحابي: ${formatRelativeDate(state.activeTree.lastBackupAt, cal)} • اضغط للتحديث`
+    : 'بياناتك محفوظة تلقائيا في السحابة • اضغط للنسخ الفوري';
 
   return `
     <div class="page-wrap">
@@ -138,15 +141,31 @@ export function renderSettingsView(state) {
         </div>
 
         <div class="card">
-          <div style="display:flex;align-items:center;gap:12px;">
-            <div class="avatar male lg">${escapeHtml((state.profile?.displayName || 'م').slice(0, 1))}</div>
+          <div style="display:flex;align-items:center;gap:14px;">
+            <div class="avatar male lg" style="width:72px;height:72px;font-size:24px;">${escapeHtml((state.profile?.displayName || 'م').slice(0, 1))}</div>
             <div style="flex:1;min-width:0;">
-              <h3 style="margin:0;font-size:18px;">${escapeHtml(state.profile?.displayName || 'مستخدم شجرة')}</h3>
-              <p class="muted" style="margin:2px 0 0;">${escapeHtml(state.profile?.birthCity || state.user?.email || '')}</p>
+              <h3 style="margin:0;font-size:19px;font-weight:700;">${escapeHtml(state.profile?.displayName || 'مستخدم شجرة')}</h3>
+              ${state.profile?.englishName ? `<p class="muted" style="margin:2px 0 0;font-size:13px;">${escapeHtml(state.profile.englishName)}</p>` : ''}
+              <p class="muted" style="margin:2px 0 0;font-size:12px;">${escapeHtml(state.profile?.phone || state.user?.email || '')}</p>
             </div>
-            <button class="btn-soft" id="btn-edit-profile">${icon('edit', 16)} تعديل</button>
+            <button class="icon-btn stone" style="border-radius:14px;width:48px;height:48px;" id="btn-edit-profile" aria-label="تعديل الملف الشخصي">${icon('edit', 20)}</button>
           </div>
         </div>
+
+        ${state.activeTree ? `
+        <button class="current-tree-strip" id="settings-tree-strip">
+          <span class="strip-ic">${icon('tree', 20)}</span>
+          <span>أنت في شجرة ${escapeHtml(state.activeTree.name)}</span>
+          ${icon('chevronLeft', 20)}
+        </button>` : ''}
+
+        <button class="gold-backup-card" id="settings-cloud-card">
+          <div class="gold-backup-icon">${icon('cloud', 28)}</div>
+          <div class="meta">
+            <strong>النسخ الاحتياطي السحابي</strong>
+            <small>${escapeHtml(lastBackup)}</small>
+          </div>
+        </button>
 
         <div class="card">
           <h3 class="card-title" style="margin-bottom:4px;">التفضيلات</h3>

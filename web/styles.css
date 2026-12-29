@@ -1138,3 +1138,358 @@ button:disabled {
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slideUp { from { transform: translateY(28px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+
+/* Unified Android-matching Home Hero & Immediate Family Grid */
+.hero-tree-card.heritage {
+  background: var(--navy);
+  padding: 0;
+  border-radius: 28px;
+  border: 1px solid rgba(198, 155, 58, 0.22);
+}
+.hero-tree-card.heritage::after {
+  display: none;
+}
+.hero-bg-wrap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 195px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.hero-bg-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.hero-bg-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(5, 25, 43, 0.25) 0%,
+    rgba(8, 37, 62, 0.72) 55%,
+    var(--navy) 100%
+  );
+}
+.hero-inner {
+  position: relative;
+  z-index: 1;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hero-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.gold-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gold-light);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.hero-label-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.88);
+  flex-wrap: wrap;
+}
+.hero-role-badge {
+  background: rgba(198, 155, 58, 0.24);
+  color: #F4DCA0;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.hero-open-pill {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.hero-open-pill:active { transform: scale(0.97); }
+.fam-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.fam-parent-tile {
+  min-height: 64px;
+  border-radius: 16px;
+  background: rgba(26, 61, 91, 0.84);
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: right;
+  color: #fff;
+}
+.fam-parent-tile .tile-plus {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.fam-parent-tile strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fam-parent-tile small {
+  display: block;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+}
+.fam-parent-tile .meta { min-width: 0; flex: 1; }
+.fam-row-3 {
+  display: grid;
+  grid-template-columns: 1fr 1.08fr 1fr;
+  gap: 10px;
+  align-items: center;
+}
+.fam-mid-tile {
+  height: 114px;
+  border-radius: 18px;
+  background: rgba(26, 61, 91, 0.86);
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: #fff;
+  text-align: center;
+  overflow: hidden;
+}
+.fam-mid-tile.dashed {
+  background: transparent;
+  border: 1.5px dashed rgba(255, 255, 255, 0.36);
+}
+.fam-mid-tile.self-card {
+  height: 122px;
+  background: #FFFFFF;
+  color: #102436;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+}
+.fam-mid-tile.self-card small {
+  color: #6C757E;
+}
+.fam-mid-tile .tile-plus {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  display: grid;
+  place-items: center;
+}
+.fam-mid-tile strong {
+  font-size: 12px;
+  font-weight: 700;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fam-mid-tile small {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.76);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fam-children-tile {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 16px;
+  background: rgba(26, 61, 91, 0.8);
+  padding: 8px 14px;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.fam-children-tile.dashed {
+  background: transparent;
+  border: 1.5px dashed rgba(255, 255, 255, 0.36);
+}
+.fam-children-tile .tile-plus-sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.sib-avatars {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sib-avatars .avatar {
+  margin-right: -8px;
+  border: 1.5px solid var(--navy);
+}
+.sib-avatars .avatar:first-child { margin-right: 0; }
+.sib-extra {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--gold-light);
+  color: var(--navy-deep);
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  margin-right: -8px;
+  border: 1.5px solid var(--navy);
+}
+
+/* Profile completion card matching Android HomeScreen */
+.completion-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 24px;
+  padding: 18px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.completion-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.completion-top h3 { margin: 0 0 3px; font-size: 16px; font-weight: 700; }
+.completion-top p { margin: 0; font-size: 13px; color: var(--text-muted); }
+.completion-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.completion-bar-row .progress-track { flex: 1; height: 6px; }
+.completion-bar-row .progress-fill { height: 100%; background: var(--gold); border-radius: 99px; }
+
+/* 3-column Quick Actions Row matching Android HomeScreen */
+.quick-actions-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.qa-3-tile {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  min-height: 78px;
+  padding: 10px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--navy);
+  box-shadow: 0 4px 12px rgba(8, 37, 62, 0.04);
+}
+[data-theme="dark"] .qa-3-tile { color: var(--gold-light); }
+.qa-3-tile span {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qa-3-tile:active { transform: scale(0.97); }
+
+/* Settings Current Tree Strip & Antique Gold Backup Card */
+.current-tree-strip {
+  width: 100%;
+  background: var(--surface-stone);
+  border-radius: 18px;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--navy);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: right;
+}
+[data-theme="dark"] .current-tree-strip { color: var(--text-primary); }
+.current-tree-strip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.current-tree-strip .strip-ic { color: var(--gold); display: grid; place-items: center; flex-shrink: 0; }
+
+.gold-backup-card {
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  padding: 18px;
+  background: linear-gradient(135deg, var(--gold-grad-start), var(--gold-grad-end));
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: right;
+  box-shadow: 0 10px 24px rgba(101, 74, 16, 0.32);
+}
+.gold-backup-card::before {
+  content: "";
+  position: absolute;
+  width: 170px;
+  height: 170px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  top: -55px;
+  left: -40px;
+  pointer-events: none;
+}
+.gold-backup-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.18);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 1;
+}
+.gold-backup-card .meta { flex: 1; min-width: 0; position: relative; z-index: 1; }
+.gold-backup-card .meta strong { display: block; font-size: 16px; font-weight: 700; margin-bottom: 2px; }
+.gold-backup-card .meta small { display: block; font-size: 12px; opacity: 0.9; line-height: 1.5; }
+
