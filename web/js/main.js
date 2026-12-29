@@ -6,7 +6,8 @@ import {
 } from './config.js';
 import {
   initFirebase, onAuthChanged, finishRedirectSignIn, signInWithGoogle,
-  signInWithEmail, signUpWithEmail, resetPasswordEmail, signOutUser,
+  signInWithEmail, signUpWithEmail, resetPasswordEmail,
+  sendVerificationEmail, reloadCurrentUser, signOutUser,
   ensureUserProfile, updateUserProfile, listenUserProfile, listenTrees, listenTreeData,
   listenOwnerInvites, createTree, deleteTree, addMember, updateMember, deleteMember,
   undoChange, createNews, deleteNews, createInvite, deleteInvite, joinTreeByInvite,
@@ -108,6 +109,51 @@ function selectActiveTree(treeId) {
   }
 }
 
+const LAST_EMAIL_KEY = 'shajara_last_email_v1';
+
+function getLastEmail() {
+  try { return localStorage.getItem(LAST_EMAIL_KEY) || ''; } catch { return ''; }
+}
+
+function saveLastEmail(email) {
+  try {
+    if (email) localStorage.setItem(LAST_EMAIL_KEY, String(email).trim());
+  } catch {}
+}
+
+function needsEmailVerification(user) {
+  if (!user) return false;
+  const usesPassword = (user.providerData || []).some((p) => p.providerId === 'password');
+  return usesPassword && !user.emailVerified;
+}
+
+async function enterAppForUser(user) {
+  state.user = user;
+  state.phase = 'app';
+  if (user.email) saveLastEmail(user.email);
+  try {
+    state.profile = await ensureUserProfile(user);
+  } catch (err) {
+    showToast('تعذر تحميل الملف الشخصي', 'error');
+  }
+  render();
+
+  if (unsubProfile) unsubProfile();
+  unsubProfile = listenUserProfile(user.uid, (p) => {
+    if (p) { state.profile = p; render(); }
+  });
+
+  if (unsubTrees) unsubTrees();
+  unsubTrees = listenTrees(user.uid, (rows) => {
+    state.trees = rows;
+    const preferred = state.activeTreeId || state.profile?.defaultTreeId || rows[0]?.id;
+    selectActiveTree(preferred);
+    render();
+  }, (err) => {
+    showToast('خطأ في قراءة الأشجار: ' + (err?.message || ''), 'error');
+  });
+}
+
 async function bootstrap() {
   const config = resolveFirebaseConfig();
   if (!config) {
@@ -131,29 +177,15 @@ async function bootstrap() {
         render();
         return;
       }
-      state.user = user;
-      state.phase = 'app';
-      try {
-        state.profile = await ensureUserProfile(user);
-      } catch (err) {
-        showToast('تعذر تحميل الملف الشخصي', 'error');
-      }
-      render();
-
-      if (unsubProfile) unsubProfile();
-      unsubProfile = listenUserProfile(user.uid, (p) => {
-        if (p) { state.profile = p; render(); }
-      });
-
-      if (unsubTrees) unsubTrees();
-      unsubTrees = listenTrees(user.uid, (rows) => {
-        state.trees = rows;
-        const preferred = state.activeTreeId || state.profile?.defaultTreeId || rows[0]?.id;
-        selectActiveTree(preferred);
+      if (needsEmailVerification(user)) {
+        clearSubscriptions();
+        state.user = user;
+        if (user.email) saveLastEmail(user.email);
+        state.phase = 'verify_email';
         render();
-      }, (err) => {
-        showToast('خطأ في قراءة الأشجار: ' + (err?.message || ''), 'error');
-      });
+        return;
+      }
+      await enterAppForUser(user);
     });
   } catch (err) {
     showToast('تحقق من صحة إعدادات فايربيس', 'error');
@@ -262,7 +294,7 @@ function renderAuthScreen() {
               </div>` : ''}
             <div class="field">
               <label>البريد الإلكتروني</label>
-              <input type="email" id="auth-email" dir="ltr" placeholder="name@example.com" autocomplete="email" required />
+              <input type="email" id="auth-email" dir="ltr" placeholder="name@example.com" autocomplete="email" value="${escapeHtml(getLastEmail())}" required />
             </div>
             <div class="field">
               <label>كلمة المرور</label>
@@ -319,11 +351,17 @@ function renderAuthScreen() {
 
     submitBtn.disabled = true;
     submitBtn.innerHTML = '<span class="spinner"></span> جارٍ المعالجة...';
+    saveLastEmail(email);
     try {
       if (isSignup) {
         if (!name) throw new Error('الرجاء إدخال الاسم الكامل');
-        await signUpWithEmail({ displayName: name, email, password: pass });
-        showToast('تم إنشاء الحساب! أرسلنا رسالة تحقق إلى بريدك', 'success');
+        const newUser = await signUpWithEmail({ displayName: name, email, password: pass });
+        try {
+          await sendVerificationEmail(newUser);
+          showToast('تم إرسال رابط التفعيل إلى بريدك الإلكتروني', 'success');
+        } catch (mailErr) {
+          showToast('أُنشئ الحساب، لكن تعذر إرسال الرابط: ' + mapAuthError(mailErr), 'error');
+        }
       } else {
         await signInWithEmail(email, pass);
       }
@@ -513,9 +551,99 @@ function renderBottomNav() {
   `;
 }
 
+function renderVerifyEmailScreen() {
+  const email = state.user?.email || getLastEmail();
+  appRoot.innerHTML = `
+    <div class="auth-screen">
+      <div class="auth-hero">
+        <img class="auth-hero-img" src="./assets/hero.jpg" alt="خلفية تراثية" />
+        <div class="auth-hero-scrim"></div>
+        <div class="auth-hero-content">
+          <div class="auth-logo-box"><img src="./assets/logo.jpg" alt="شعار شجرة" /></div>
+          <h1>تأكيد البريد</h1>
+          <p>تحقق من بريدك الإلكتروني لتفعيل حسابك والدخول إلى شجرة</p>
+        </div>
+      </div>
+      <div class="auth-body">
+        <div class="card" style="text-align:center;">
+          <div style="width:56px;height:56px;margin:0 auto 12px;border-radius:18px;background:var(--gold-soft);color:var(--gold);display:grid;place-items:center;">
+            ${icon('cloud', 28)}
+          </div>
+          <h3 style="margin:0 0 8px;font-size:18px;">اضغط على رابط التفعيل في رسالتك</h3>
+          <p class="muted" style="margin:0 0 6px;line-height:1.8;">أرسلنا رابط تحقق (وليس رمزا رقميا) إلى هذا البريد:</p>
+          <div class="code-box" style="text-align:center;margin-bottom:12px;">${escapeHtml(email)}</div>
+          <p class="muted" style="margin:0 0 16px;font-size:12px;line-height:1.7;">إذا لم تجد الرسالة في الوارد، افتح مجلد الرسائل غير المرغوب فيها (Spam) أو أعد الإرسال.</p>
+          <div id="verify-err" class="error-box" style="display:none;margin-bottom:10px;"></div>
+          <button class="btn-primary" id="verify-check-btn" style="margin-bottom:10px;">لقد فعّلت البريد، تحقق الآن</button>
+          <button class="btn-soft" id="verify-resend-btn" style="width:100%;margin-bottom:10px;">إعادة إرسال رابط التحقق</button>
+          <button class="btn-outline" id="verify-logout-btn" style="width:100%;">تسجيل الخروج أو تغيير البريد</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const errEl = appRoot.querySelector('#verify-err');
+  appRoot.querySelector('#verify-check-btn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    errEl.style.display = 'none';
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span> جارٍ التحقق...';
+    try {
+      const refreshed = await reloadCurrentUser();
+      if (refreshed && refreshed.emailVerified) {
+        showToast('تم تفعيل بريدك بنجاح!', 'success');
+        await enterAppForUser(refreshed);
+      } else {
+        btn.disabled = false;
+        btn.textContent = 'لقد فعّلت البريد، تحقق الآن';
+        errEl.textContent = 'لم يتم تفعيل البريد بعد. افتح الرسالة واضغط على رابط التفعيل أولا.';
+        errEl.style.display = 'block';
+      }
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'لقد فعّلت البريد، تحقق الآن';
+      errEl.textContent = mapAuthError(err);
+      errEl.style.display = 'block';
+    }
+  });
+
+  appRoot.querySelector('#verify-resend-btn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    errEl.style.display = 'none';
+    btn.disabled = true;
+    try {
+      await sendVerificationEmail(state.user);
+      showToast('تم إعادة إرسال رابط التفعيل إلى بريدك', 'success');
+      let sec = 30;
+      const tick = () => {
+        if (!btn.isConnected) return;
+        if (sec <= 0) {
+          btn.disabled = false;
+          btn.textContent = 'إعادة إرسال رابط التحقق';
+          return;
+        }
+        btn.textContent = `إعادة الإرسال بعد ${sec} ثانية`;
+        sec--;
+        setTimeout(tick, 1000);
+      };
+      tick();
+    } catch (err) {
+      btn.disabled = false;
+      errEl.textContent = mapAuthError(err);
+      errEl.style.display = 'block';
+    }
+  });
+
+  appRoot.querySelector('#verify-logout-btn').addEventListener('click', async () => {
+    state.authMode = 'login';
+    await signOutUser();
+  });
+}
+
 function render() {
   if (state.phase === 'setup') return renderSetupScreen();
   if (state.phase === 'auth') return renderAuthScreen();
+  if (state.phase === 'verify_email') return renderVerifyEmailScreen();
   if (state.phase !== 'app') return;
 
   if (state.treeViewerOpen && state.activeTree) {

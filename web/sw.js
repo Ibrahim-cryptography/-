@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shajara-web-v7';
+const CACHE_NAME = 'shajara-web-v8';
 const APP_SHELL = [
   './',
   './index.html',

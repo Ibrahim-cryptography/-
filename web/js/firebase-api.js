@@ -19,6 +19,7 @@ export async function initFirebase(config) {
 
   fbApp = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(config);
   auth = authMod.getAuth(fbApp);
+  auth.languageCode = 'ar';
   db = fsMod.getFirestore(fbApp, FIRESTORE_DATABASE_ID);
   return { app: fbApp, auth, db, authMod, fsMod };
 }
@@ -69,12 +70,23 @@ export async function signUpWithEmail({ displayName, email, password }) {
     if (cleanName) {
       await authMod.updateProfile(res.user, { displayName: cleanName }).catch(() => {});
     }
-    await authMod.sendEmailVerification(res.user).catch(() => {});
     return res.user;
   } catch (err) {
     pendingDisplayName = '';
     throw err;
   }
+}
+
+export async function sendVerificationEmail(user) {
+  const target = user || auth?.currentUser;
+  if (!target) throw new Error('لا يوجد مستخدم مسجل حاليا');
+  await authMod.sendEmailVerification(target);
+}
+
+export async function reloadCurrentUser() {
+  if (!auth?.currentUser) return null;
+  await authMod.reload(auth.currentUser);
+  return auth.currentUser;
 }
 
 export async function resetPasswordEmail(email) {
