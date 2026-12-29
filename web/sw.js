@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shajara-web-v6';
+const CACHE_NAME = 'shajara-web-v7';
 const APP_SHELL = [
   './',
   './index.html',
@@ -40,8 +40,9 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(fetch(req, { cache: 'no-store' }).catch(() => new Response('window.SHAJARA_FIREBASE_CONFIG=null;', { headers: { 'content-type': 'application/javascript' } })));
     return;
   }
+  const isCode = req.mode === 'navigate' || /\.(html|js|css)$/i.test(url.pathname);
   event.respondWith(
-    fetch(req)
+    fetch(req, isCode ? { cache: 'no-store' } : undefined)
       .then((res) => {
         if (res && res.status === 200) {
           const copy = res.clone();
